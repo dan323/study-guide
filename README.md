@@ -76,10 +76,13 @@ flowchart TD
 | `09-security/` | OAuth, OIDC, JWT, mTLS, secrets management, encryption, PCI, GDPR, authn/authz |
 | `10-case-studies/` | Full system designs: a microblogging/social feed platform, a mobile messaging platform, a ride-hailing platform, a video-sharing platform, a cloud file storage/sync platform, expense management, payments, ad platform, notifications, metrics platform, feature flags |
 | `11-staff-interview/` | What differentiates a Staff interview from a Senior interview: architecture reviews, driving consensus, tradeoff communication, migrations, incident response, postmortems, org design |
+| `12-figure-index/` | Every code example and diagram in the handbook, indexed by language (for examples) and by section (for diagrams), with hyperlinks back to each one |
 | `assets/` | Shared diagrams and images referenced by chapters |
 
 See [ROADMAP.md](ROADMAP.md) for what is written, in progress, and planned.
 See [GLOSSARY.md](GLOSSARY.md) for terminology introduced across chapters.
+See [12-figure-index/README.md](12-figure-index/README.md) for every code
+example and diagram, indexed and linked.
 
 ## Conventions used throughout
 

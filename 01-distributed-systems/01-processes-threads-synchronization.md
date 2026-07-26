@@ -112,11 +112,17 @@ is not otherwise constrained.
 
 Consider a naive counter increment shared by two threads:
 
+<a id="fig-pseudocode-counter-increment"></a>
+*Pseudocode:*
+
 ```
 counter = counter + 1
 ```
 
 This single line of source code is not atomic. It compiles to (roughly):
+
+<a id="fig-pseudocode-load-add-store"></a>
+*Pseudocode (compiled form):*
 
 ```
 LOAD  counter -> register
@@ -124,8 +130,42 @@ ADD   register, 1
 STORE register -> counter
 ```
 
-If two threads execute this concurrently, the scheduler can interleave them
-as:
+Here it is as real, runnable code rather than pseudocode, so the bug is
+concrete rather than theoretical:
+
+<a id="fig-java-race-condition-demo"></a>
+*Java:*
+
+```java
+public class RaceConditionDemo {
+    static int counter = 0;
+
+    public static void main(String[] args) throws InterruptedException {
+        Runnable incrementALot = () -> {
+            for (int i = 0; i < 100_000; i++) {
+                counter = counter + 1; // NOT atomic - see below
+            }
+        };
+
+        Thread t1 = new Thread(incrementALot);
+        Thread t2 = new Thread(incrementALot);
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        // Expected 200_000. The actual printed value varies between runs
+        // and is almost always less - some increments were silently lost.
+        System.out.println(counter);
+    }
+}
+```
+
+If two threads execute the increment concurrently, the scheduler can
+interleave them as:
+
+<a id="fig-race-condition-interleaving"></a>
+**Diagram: interleaved reads produce a lost update**
 
 ```mermaid
 sequenceDiagram
@@ -174,6 +214,9 @@ critical section and `unlock()` after leaving it. If another thread calls
 `lock()` while the mutex is held, it blocks (is descheduled and placed in a
 wait queue) until the holder calls `unlock()`.
 
+<a id="fig-java-mutex-increment"></a>
+*Java:*
+
 ```java
 private final Object lock = new Object();
 private int counter = 0;
@@ -186,6 +229,9 @@ void increment() {
 ```
 
 Fixing the interleaving from before:
+
+<a id="fig-mutex-fixes-interleaving"></a>
+**Diagram: a mutex serializes the two threads, so no update is lost**
 
 ```mermaid
 sequenceDiagram
@@ -213,7 +259,35 @@ expected value, and conditionally writes a new value, guaranteed by the CPU
 to be uninterruptible by any other core. Everything above CAS — mutexes,
 semaphores, condition variables — is built out of it.
 
-Go's standard library, for comparison:
+Here CAS is not just described but used directly — this is roughly what a
+mutex's uncontended fast path is actually doing:
+
+<a id="fig-go-cas-spinlock"></a>
+*Go:*
+
+```go
+var locked int32 // 0 = free, 1 = held
+
+func acquire() {
+    // CompareAndSwapInt32 atomically checks "is locked == 0?" and, only if
+    // so, sets it to 1 - as one indivisible hardware operation. If another
+    // goroutine already flipped it to 1 first, the CAS fails and we spin.
+    for !atomic.CompareAndSwapInt32(&locked, 0, 1) {
+        // busy-wait; a real mutex would park the goroutine instead of
+        // spinning indefinitely, but the acquire step itself is this CAS.
+    }
+}
+
+func release() {
+    atomic.StoreInt32(&locked, 0)
+}
+```
+
+Go's standard library builds the same guarantee into a reusable type, so
+application code never has to hand-roll the CAS loop above:
+
+<a id="fig-go-mutex-counter"></a>
+*Go:*
 
 ```go
 type Counter struct {
@@ -241,6 +315,9 @@ atomically decrements the counter and blocks the caller if the result would
 be negative; `release()` atomically increments it and wakes a waiting
 thread if any are blocked.
 
+<a id="fig-python-semaphore"></a>
+*Python:*
+
 ```python
 import threading
 
@@ -267,6 +344,9 @@ producer adds an item.
 
 A naive spin loop —
 
+<a id="fig-python-spin-loop"></a>
+*Python:*
+
 ```python
 while queue.is_empty():
     pass  # burn CPU checking repeatedly
@@ -277,6 +357,9 @@ spinning, starving the very producer it's waiting on. A **condition
 variable** solves this: it lets a thread atomically release a mutex and
 block, to be woken only when another thread signals the condition variable
 after changing the state the waiter cares about.
+
+<a id="fig-python-bounded-queue"></a>
+*Python:*
 
 ```python
 import threading
@@ -305,21 +388,110 @@ class BoundedQueue:
             return item
 ```
 
-Two details here matter for an interview-level understanding:
+Two details here matter for an interview-level understanding, and both are
+subtle enough that it's worth walking through exactly what goes wrong if you
+get them wrong.
 
-1. `wait()` is called in a `while` loop, not an `if`. When a waiting thread
-   is woken, it re-acquires the lock and must re-check the condition,
-   because between the `notify()` and the waiter actually resuming, another
-   thread may have run and changed the state again (this is called a
-   **spurious wakeup** guard, though the more common real-world cause isn't
-   a spurious wakeup from the OS — it's simply that multiple waiters were
-   notified and only one item is available).
-2. `wait()` atomically releases the lock and blocks, and atomically
-   re-acquires the lock before returning. If those two steps weren't atomic
-   with respect to each other, a producer could add an item and call
-   `notify()` in the gap between the consumer releasing the lock and
-   actually starting to block — and the notification would be lost forever
-   (the **lost wakeup** problem).
+#### Why `wait()` must atomically release the lock and block
+
+`wait()` has to do two things: (a) give up the lock, so some other thread
+can get in and change the state being waited on, and (b) start listening
+for a notification. If those two things were separate, non-atomic steps,
+there would be a window between them during which the lock is free but the
+waiter isn't registered to receive a signal yet. Here is exactly how that
+window causes a permanently lost notification, known as the **lost wakeup**
+problem:
+
+<a id="fig-lost-wakeup-timeline"></a>
+**Diagram: a lost wakeup, caused by a non-atomic release-then-listen**
+
+```mermaid
+sequenceDiagram
+    participant C as Consumer
+    participant L as Lock
+    participant P as Producer
+
+    C->>L: checks queue - empty
+    C->>L: releases lock (step a)
+    Note over C,L: GAP - lock is free, but consumer<br/>has not started listening yet (step b)
+    P->>L: acquires lock
+    P->>P: adds item to queue
+    P->>C: notify() - nobody listening, signal is lost
+    P->>L: releases lock
+    C->>C: now starts listening (step b, too late)
+    Note over C: Blocks forever - the item is<br/>sitting in the queue, but the<br/>notification that would have woken<br/>the consumer already fired and vanished.
+```
+
+`wait()`'s actual contract closes this gap: releasing the lock and
+registering to receive the next notification happen as a single, indivisible
+step — there is no instant at which the lock is free but the waiter isn't
+yet listening. That's the specific guarantee that makes condition variables
+safe to use at all, and it's also why `wait()` re-acquires the lock
+atomically before returning — the thread should never observe a moment where
+it's "awake" but not holding the lock it needs to safely re-check state.
+
+#### Why `wait()` must be called inside a `while` loop, not `if`
+
+This is a separate issue from the lost wakeup, and it's about what happens
+*after* a thread correctly wakes up. Waking up does not mean "the condition
+I was waiting for is now true for me" — it only means "go re-acquire the
+lock and check again." Using `if` instead of `while` breaks that, because
+`if` only checks the condition once, before sleeping, and then trusts that
+check forever after waking:
+
+<a id="fig-python-wait-if-broken"></a>
+*Python (broken):*
+
+```python
+def get(self):
+    with self.not_empty:
+        if len(self.items) == 0:
+            self.not_empty.wait()
+        item = self.items.pop(0)   # runs unconditionally after the if-block
+        self.not_full.notify()
+        return item
+```
+
+Concretely, with two consumers `C1` and `C2` and one producer `P`, starting
+from an empty queue:
+
+<a id="fig-while-vs-if-timeline"></a>
+**Diagram: `if` lets a second, stale waiter pop from an empty queue**
+
+```mermaid
+sequenceDiagram
+    participant C1 as Consumer 1
+    participant C2 as Consumer 2
+    participant P as Producer
+
+    C1->>C1: checks queue - empty, calls wait()
+    C2->>C2: checks queue - empty, calls wait()
+    P->>P: adds one item, notifies both waiters
+    C1->>C1: wait() returns, re-acquires lock
+    Note over C1: with `if`: falls straight through,<br/>pops the one item. Queue now empty.
+    C2->>C2: wait() returns, re-acquires lock
+    Note over C2: with `if`: also falls straight through -<br/>pops from an EMPTY queue. Crash or<br/>garbage value - C2 never re-checked.
+```
+
+Both consumers were legitimately woken (a single `notify()` can have more
+than one waiter to wake, or in this case both were already waiting when
+`notify()` fired), but only one item was ever available. `C1` gets the lock
+first and takes it; by the time `C2` gets the lock, the item is already
+gone — yet `C2`'s `if` already committed to proceeding, because it only
+checked the condition once, before it ever went to sleep. This is the more
+common real-world cause of this bug in production — not a true OS-level
+spurious wakeup, but simply multiple legitimate waiters competing for a
+single unit of availability.
+
+The fix, `while len(self.items) == 0: self.not_empty.wait()` (as used in
+`BoundedQueue` above), re-evaluates the condition every time the thread
+regains the lock, including after waking up — so `C2` sees the queue is
+empty again and correctly goes back to waiting, instead of popping from
+nothing. Note this doesn't create a new race: the entire sequence from
+`wait()` returning through the `pop()` runs while continuously holding the
+same lock, with no release in between, so nothing else can act on `items`
+between the re-check and the pop — `wait()` is the *only* point in this
+method where the lock is ever given up.
 
 ### Deadlock, livelock, and starvation
 
@@ -329,6 +501,9 @@ to distributed consensus, so it's worth being precise about the difference.
 **Deadlock**: a cycle of threads each holding a resource the next one in the
 cycle is waiting for, with no thread able to proceed.
 
+<a id="fig-deadlock-cycle"></a>
+**Diagram: a two-thread, two-lock cyclic wait**
+
 ```mermaid
 flowchart LR
     T1[Thread 1] -- holds --> A[Lock A]
@@ -337,13 +512,37 @@ flowchart LR
     T2 -- waits for --> A
 ```
 
-The classic cause: two threads acquire two locks in opposite order.
+The classic cause: two threads acquire two locks in opposite order. This is
+real, runnable code that reliably deadlocks (or, depending on scheduling
+luck, occasionally doesn't — which is exactly what makes this bug class so
+dangerous in production: it's timing-dependent, not guaranteed to reproduce
+every run):
+
+<a id="fig-python-deadlock-demo"></a>
+*Python:*
 
 ```python
-# Thread 1                       # Thread 2
-with lock_a:                     with lock_b:
-    with lock_b:                     with lock_a:
-        ...                               ...
+import threading
+
+lock_a = threading.Lock()
+lock_b = threading.Lock()
+
+def thread_1():
+    with lock_a:
+        with lock_b:  # acquires A, then B
+            pass
+
+def thread_2():
+    with lock_b:
+        with lock_a:  # acquires B, then A - opposite order
+            pass
+
+t1 = threading.Thread(target=thread_1)
+t2 = threading.Thread(target=thread_2)
+t1.start()
+t2.start()
+t1.join()  # may hang forever if both threads win their first lock
+t2.join()  # before either attempts its second
 ```
 
 The standard prevention technique is **lock ordering**: establish a global
@@ -413,6 +612,10 @@ crash between receiving a message and acting on it. Every distributed
 systems technique in the chapters that follow (consensus, quorums, vector
 clocks, idempotency keys) exists because the network destroys the
 assumptions that made single-process synchronization tractable.
+
+<a id="fig-single-process-vs-distributed"></a>
+**Diagram: the guarantee CAS gives for free locally has to be rebuilt, at a
+cost, once the network is involved**
 
 ```mermaid
 flowchart TD

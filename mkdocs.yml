@@ -65,6 +65,7 @@ nav:
       - 05-system-design/10-autoscaling-cost-optimization.md
   - Glossary: GLOSSARY.md
   - Roadmap: ROADMAP.md
+  - Figure Index: 12-figure-index/README.md
 
 theme:
   name: material

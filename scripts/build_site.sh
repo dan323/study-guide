@@ -27,6 +27,7 @@ CONTENT_PATHS=(
   03-databases
   04-networking
   05-system-design
+  12-figure-index
 )
 
 echo "==> Staging content into ${STAGE_DIR}/"

@@ -58,26 +58,71 @@ which a link can carry data.
 sender to receiver.
 
 A third derived quantity matters as much as either: **bandwidth-delay
-product** (BDP) — the amount of data that can be "in flight" on a link at
-any given moment, equal to bandwidth × round-trip-time (RTT). This is the
-number that determines how large a TCP send/receive window needs to be to
-keep a high-bandwidth, high-latency link (a "long fat network," in RFC
-1072's terminology) fully utilized. If your window is smaller than the BDP,
-you are leaving bandwidth on the table no matter how fast the link
-physically is, because the sender runs out of "unacknowledged data it's
-allowed to have outstanding" and has to stall waiting for acknowledgments
-that themselves take a full RTT to arrive.
+product** (BDP).
+
+The plain-English version, before the formula: go back to the pipe analogy
+above. At any instant, some amount of water is physically *inside* the pipe
+— it has left the sender but hasn't yet arrived at the receiver. BDP is the
+size of that "currently in the pipe" quantity. It answers a specific,
+practical question: **how much data has to be sent, and not yet
+acknowledged, to keep this link continuously full, given how long a round
+trip actually takes?** A link doesn't stay saturated just because it's wide
+(high bandwidth) — it stays saturated only if the sender always has enough
+data already in flight to cover the time it takes for the first
+acknowledgment of that data to come back. Send less than that amount, and
+the pipe runs dry between acknowledgments no matter how wide it is; the
+"extra" capacity simply goes unused, sitting idle while the sender waits.
+
+Formally:
 
 ```
 BDP = bandwidth × RTT
+```
 
-Example: 1 Gbps link, 80ms RTT (roughly US-to-Europe over the internet)
-BDP = 1,000,000,000 bits/sec × 0.080 sec = 80,000,000 bits = 10 MB
+This is the number that determines how large a TCP send/receive window
+needs to be to keep a high-bandwidth, high-latency link (a "long fat
+network," in RFC 1072's terminology) fully utilized. If your window is
+smaller than the BDP, you are leaving bandwidth on the table no matter how
+fast the link physically is, because the sender runs out of "unacknowledged
+data it's allowed to have outstanding" and has to stall waiting for
+acknowledgments that themselves take a full RTT to arrive.
+
+Worked example, with the bits-to-bytes conversion made explicit (a common
+place to trip up, since bandwidth is quoted in bits/sec but window sizes are
+usually quoted in bytes):
+
+```
+1 Gbps link, 80ms RTT (roughly US-to-Europe over the internet)
+
+BDP (bits)  = 1,000,000,000 bits/sec × 0.080 sec = 80,000,000 bits
+BDP (bytes) = 80,000,000 bits ÷ 8                = 10,000,000 bytes ≈ 10 MB
 
 If your TCP window (or application-level flow control window) caps
 outstanding unacknowledged data at, say, 64 KB, you can never use more
-than 64 KB / 10 MB ≈ 0.64% of the link's actual capacity, regardless
-of how fast the link is.
+than 64,000 bytes / 10,000,000 bytes ≈ 0.64% of the link's actual
+capacity, regardless of how fast the link is.
+```
+
+The same calculation as a reusable function, for when this needs to be more
+than a one-off back-of-envelope estimate:
+
+<a id="fig-python-bdp-calculator"></a>
+*Python:*
+
+```python
+def bandwidth_delay_product_bytes(bandwidth_bps: float, rtt_seconds: float) -> float:
+    """Bytes that must be in flight, unacknowledged, to keep a link saturated."""
+    bits_in_flight = bandwidth_bps * rtt_seconds
+    return bits_in_flight / 8  # bits -> bytes
+
+
+# 1 Gbps link, 80ms RTT
+bdp_bytes = bandwidth_delay_product_bytes(1_000_000_000, 0.080)
+print(bdp_bytes)  # 10_000_000.0 bytes (~10 MB)
+
+# What fraction of that a 64 KB window actually uses:
+window_bytes = 64_000
+print(f"{window_bytes / bdp_bytes:.2%}")  # 0.64%
 ```
 
 This single formula explains a huge class of "why is my cross-region
@@ -118,6 +163,9 @@ requirement.
 Physical propagation delay is often the smallest contributor to what an
 application actually experiences. The full latency budget for a single
 request typically looks like:
+
+<a id="fig-latency-budget-chain"></a>
+**Diagram: where a single request's latency budget actually goes**
 
 ```mermaid
 flowchart LR
@@ -182,6 +230,73 @@ aggressive per-hop timeouts with strict deadline propagation — exist
 specifically because averaging or even p50/p95 thinking badly
 under-describes fan-out systems.
 
+<a id="fig-hedged-vs-tied-requests"></a>
+**Diagram: hedged vs. tied requests**
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as Replica A
+    participant B as Replica B
+
+    Note over C,B: Hedged request
+    C->>A: request
+    Note over C: wait threshold elapses,<br/>A hasn't responded yet
+    C->>B: duplicate request fires
+    B-->>C: response (first to return)
+    A--)C: late response - discarded
+    Note over C,B: Tied request
+    C->>A: request (tied)
+    C->>B: request (tied), sent immediately, not after a delay
+    B-->>C: response (first to return)
+    C->>A: cancel - avoid wasted work
+```
+
+The distinction that matters operationally: a hedge fires *after* waiting a
+bit, so the first replica has already done some work that's likely wasted
+once the hedge wins — a tied request avoids that by racing both from the
+start and cancelling the loser immediately, at the cost of unconditionally
+doubling load on every request rather than only the slow ones. A minimal
+hedging implementation, to make the mechanism concrete:
+
+<a id="fig-go-hedged-request"></a>
+*Go:*
+
+```go
+func hedgedGet(
+    ctx context.Context,
+    primary, backup func(context.Context) (Response, error),
+    hedgeDelay time.Duration,
+) (Response, error) {
+    ctx, cancel := context.WithCancel(ctx)
+    defer cancel() // cancels whichever call doesn't win
+
+    type result struct {
+        resp Response
+        err  error
+    }
+    results := make(chan result, 2)
+
+    go func() {
+        resp, err := primary(ctx)
+        results <- result{resp, err}
+    }()
+
+    select {
+    case r := <-results:
+        return r.resp, r.err // primary answered before the hedge fired
+    case <-time.After(hedgeDelay):
+        go func() {
+            resp, err := backup(ctx)
+            results <- result{resp, err}
+        }()
+    }
+
+    r := <-results // whichever of primary/backup returns first now
+    return r.resp, r.err
+}
+```
+
 ### Bandwidth: where it actually constrains you
 
 Bandwidth becomes the binding constraint in different scenarios than
@@ -228,6 +343,9 @@ designed to decouple loss recovery from head-of-line blocking and to make
 loss-based congestion signals less punishing.
 
 ### Sequence: a full request across a WAN, annotated
+
+<a id="fig-wan-request-sequence"></a>
+**Diagram: first-byte latency breakdown for a fresh WAN connection**
 
 ```mermaid
 sequenceDiagram
