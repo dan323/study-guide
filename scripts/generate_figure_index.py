@@ -3,18 +3,26 @@
 12-figure-index/README.md, a single page indexing all of them with
 hyperlinks back to their exact location in the source chapter.
 
-Each entry links to a specific figure, not just its section, when the
-chapter explicitly marks the figure with an `<a id="...">` anchor
-(as 01-distributed-systems/01 and /02 do). Chapters that don't yet have
-per-figure anchors fall back to a link at the nearest heading instead -
-still useful, just section-level rather than figure-level granularity.
+Every diagram and code example in the book is captioned in place with a
+numbered label - `**Figure <chapter>.<subsection>.<n>: <description>**`
+for diagrams, `**Example <chapter>.<subsection>.<n>: <description>**` for
+code examples - immediately preceded by an `<a id="fig-...">` anchor. This
+script reads those labels verbatim and uses the full label text
+("Figure 1.1.3: ...") as the link text in the index, so the index entry
+and the in-chapter caption always say exactly the same thing. See
+scripts/renumber_diagrams.py to keep the Figure numbers themselves in
+sync with document order after edits.
+
+A figure without a recognized `Figure`/`Example` label (which shouldn't
+happen for current content - every figure in the book has one) falls back
+to a link at the nearest heading instead, labeled accordingly.
 
 Usage:
     python3 scripts/generate_figure_index.py
 
-Re-run this after adding or moving examples/diagrams in any chapter to
-keep the index in sync - it is not regenerated automatically as part of
-the site build.
+Re-run this after adding, removing, or renumbering figures in any chapter
+to keep the index in sync - it is not regenerated automatically as part
+of the site build.
 """
 
 import os
@@ -36,8 +44,8 @@ SECTION_TITLES = {
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 ANCHOR_TAG_RE = re.compile(r'^<a id="([^"]+)"></a>\s*$')
-DIAGRAM_CAPTION_RE = re.compile(r"^\*\*Diagram:\s*(.+?)\*\*\s*$")
-LABEL_CAPTION_RE = re.compile(r"^\*([^*]+):\*\s*$")
+FIGURE_CAPTION_RE = re.compile(r"^\*\*(Figure \d+\.\d+\.\d+:\s*.+?)\*\*\s*$")
+EXAMPLE_CAPTION_RE = re.compile(r"^\*\*(Example \d+\.\d+\.\d+:\s*.+?)\*\*\s*$")
 FENCE_OPEN_RE = re.compile(r"^```([A-Za-z0-9_+-]*)\s*$")
 FENCE_CLOSE_RE = re.compile(r"^```\s*$")
 
@@ -74,14 +82,17 @@ def page_title(lines):
 
 
 def merge_multiline_captions(lines):
-    """Joins a `**Diagram: ...**` caption that got line-wrapped across two
-    or more lines back into one logical line, so it still matches
-    DIAGRAM_CAPTION_RE. Defensive: authors should write these on one line."""
+    """Joins a `**Figure: ...**`/`**Example: ...**` caption that got
+    line-wrapped across two or more lines back into one logical line, so
+    it still matches the caption regexes. Defensive: authors should write
+    these on one line."""
     merged = list(lines)
     i = 0
     while i < len(merged):
         stripped = merged[i].rstrip("\n").strip()
-        if stripped.startswith("**Diagram:") and not DIAGRAM_CAPTION_RE.match(stripped):
+        starts_caption = stripped.startswith("**Figure ") or stripped.startswith("**Example ")
+        already_closed = FIGURE_CAPTION_RE.match(stripped) or EXAMPLE_CAPTION_RE.match(stripped)
+        if starts_caption and not already_closed:
             buf = stripped
             j = i
             while j + 1 < len(merged) and not buf.endswith("**"):
@@ -102,8 +113,8 @@ def extract_figures(path, lines):
     slug_counts = {}
     current_slug = ""
     pending_anchor = None
-    pending_diagram_caption = None
-    pending_label = None
+    pending_figure_label = None
+    pending_example_label = None
     in_fence = False
 
     for raw in lines:
@@ -122,8 +133,8 @@ def extract_figures(path, lines):
             slug_counts[slug] = count + 1
             current_slug = slug if count == 0 else f"{slug}-{count}"
             pending_anchor = None
-            pending_diagram_caption = None
-            pending_label = None
+            pending_figure_label = None
+            pending_example_label = None
             continue
 
         m = ANCHOR_TAG_RE.match(line.strip())
@@ -131,61 +142,56 @@ def extract_figures(path, lines):
             pending_anchor = m.group(1)
             continue
 
-        m = DIAGRAM_CAPTION_RE.match(line.strip())
+        m = FIGURE_CAPTION_RE.match(line.strip())
         if m:
-            pending_diagram_caption = m.group(1).strip()
+            pending_figure_label = m.group(1).strip()
             continue
 
-        m = LABEL_CAPTION_RE.match(line.strip())
+        m = EXAMPLE_CAPTION_RE.match(line.strip())
         if m:
-            pending_label = m.group(1).strip()
+            pending_example_label = m.group(1).strip()
             continue
 
         m = FENCE_OPEN_RE.match(line)
         if m:
             lang = m.group(1)
             anchor = pending_anchor or current_slug
-            diagram_caption = pending_diagram_caption
-            label = pending_label
+            figure_label = pending_figure_label
+            example_label = pending_example_label
             in_fence = True
             pending_anchor = None
-            pending_diagram_caption = None
-            pending_label = None
+            pending_figure_label = None
+            pending_example_label = None
 
             if lang == "mermaid":
-                desc = diagram_caption or current_heading
+                text = figure_label or f"(unlabeled) {current_heading}"
                 entries.append(
                     {
                         "kind": "diagram",
                         "lang": "mermaid",
                         "anchor": anchor,
-                        "description": desc,
+                        "text": text,
                         "heading": current_heading,
                     }
                 )
             elif lang:
-                desc = current_heading
-                if label and label.lower() != lang.lower():
-                    desc = f"{current_heading} — {label}"
+                text = example_label or f"(unlabeled, {lang}) {current_heading}"
                 entries.append(
                     {
                         "kind": "code",
                         "lang": lang,
                         "anchor": anchor,
-                        "description": desc,
+                        "text": text,
                         "heading": current_heading,
                     }
                 )
-            elif label and label.lower().startswith("pseudocode"):
-                desc = current_heading
-                if label.lower() != "pseudocode":
-                    desc = f"{current_heading} — {label}"
+            elif example_label:
                 entries.append(
                     {
                         "kind": "code",
                         "lang": "pseudocode",
                         "anchor": anchor,
-                        "description": desc,
+                        "text": example_label,
                         "heading": current_heading,
                     }
                 )
@@ -193,8 +199,8 @@ def extract_figures(path, lines):
 
         if line.strip() != "":
             pending_anchor = None
-            pending_diagram_caption = None
-            pending_label = None
+            pending_figure_label = None
+            pending_example_label = None
 
     return entries
 
@@ -237,7 +243,7 @@ def main():
 
         for fig in figures:
             href = f"{link_target}#{fig['anchor']}"
-            entry_line = f"[{fig['description']}]({href}) — *{title}*"
+            entry_line = f"[{fig['text']}]({href}) — *{title}*"
 
             if fig["kind"] == "code":
                 total_code += 1
@@ -252,25 +258,19 @@ def main():
     out.append("# Figure Index\n")
     out.append(
         "Every code example and diagram in the handbook, indexed and linked "
-        "back to where it appears. Generated by "
-        "`scripts/generate_figure_index.py` from the current content - "
-        "re-run that script after adding or moving figures to refresh this "
-        "page; it is not regenerated automatically as part of the site "
-        "build.\n"
+        "back to where it appears. Each entry's link text is exactly the "
+        "numbered `Figure <chapter>.<subsection>.<n>` or "
+        "`Example <chapter>.<subsection>.<n>` caption printed directly "
+        "beneath that figure in its chapter - click through and you land on "
+        "that exact figure, captioned identically. Generated by "
+        "`scripts/generate_figure_index.py`; figure numbers are kept in "
+        "document order by `scripts/renumber_diagrams.py`. Re-run both "
+        "after adding, removing, or reordering figures - neither runs "
+        "automatically as part of the site build.\n"
     )
     out.append(
         f"**{total_code} code examples** across **{len(code_by_lang)} "
         f"languages**, and **{total_diagrams} diagrams**.\n"
-    )
-    out.append(
-        "Chapters that mark figures individually (currently "
-        "[Processes, Threads, and Synchronization]"
-        "(../01-distributed-systems/01-processes-threads-synchronization.md) "
-        "and [Networking, Latency, and Bandwidth]"
-        "(../01-distributed-systems/02-networking-latency-bandwidth.md)) "
-        "link straight to that exact example or diagram. Other chapters "
-        "link to the nearest section heading instead, since they don't yet "
-        "have per-figure anchors.\n"
     )
 
     out.append("## Code Examples\n")

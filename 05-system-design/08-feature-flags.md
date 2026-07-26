@@ -37,7 +37,7 @@ code running correctly" from "should users be seeing this feature at
 all."
 
 <a id="fig-deploy-release-decoupling"></a>
-**Diagram: traditional deploy-as-release versus decoupled flag-gated release**
+**Figure 5.8.1: traditional deploy-as-release versus decoupled flag-gated release**
 
 ```mermaid
 flowchart LR

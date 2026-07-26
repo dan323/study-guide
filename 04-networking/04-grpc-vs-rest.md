@@ -72,6 +72,9 @@ language each side uses) is **generated automatically**, giving both
 sides a strongly-typed, compile-time-checked interface rather than a
 runtime-checked, informally-documented one.
 
+<a id="fig-protobuf-order-service-schema"></a>
+**Example 4.4.1: Protobuf — a `.proto` service definition generating typed client/server code**
+
 ```protobuf
 service OrderService {
   rpc GetOrder(GetOrderRequest) returns (Order);
@@ -147,7 +150,7 @@ boundaries of the same system, rather than one replacing the other
 system-wide.
 
 <a id="fig-rest-edge-grpc-internal"></a>
-**Diagram: REST at the public edge gateway fronting internal service-to-service gRPC calls**
+**Figure 4.4.1: REST at the public edge gateway fronting internal service-to-service gRPC calls**
 
 ```mermaid
 flowchart LR

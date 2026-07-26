@@ -89,7 +89,7 @@ update is worse than a missing one; you want the *latest* state, not a
 guaranteed, ordered replay of every state that ever existed).
 
 <a id="fig-tcp-vs-udp-decision-tree"></a>
-**Diagram: decision tree for choosing TCP vs. UDP based on ordering and delivery needs**
+**Figure 4.1.1: decision tree for choosing TCP vs. UDP based on ordering and delivery needs**
 
 ```mermaid
 flowchart TD
@@ -137,7 +137,7 @@ cycle:
   somewhere along the path dropped it, and the sender should back off.
 
 <a id="fig-congestion-control-lifecycle"></a>
-**Diagram: TCP congestion window lifecycle across slow start, avoidance, and loss cutback**
+**Figure 4.1.2: TCP congestion window lifecycle across slow start, avoidance, and loss cutback**
 
 ```mermaid
 flowchart LR

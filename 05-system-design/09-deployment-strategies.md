@@ -47,7 +47,7 @@ the rollout, a mix of old and new versions are simultaneously serving live
 traffic.
 
 <a id="fig-rolling-deployment-progression"></a>
-**Diagram: rolling deployment replacing instances one at a time**
+**Figure 5.9.1: rolling deployment replacing instances one at a time**
 
 ```mermaid
 flowchart LR
@@ -91,7 +91,7 @@ green — typically via a load balancer or DNS change (section 04 chapters
 5 and 7) — all at once, or very close to it.
 
 <a id="fig-blue-green-cutover"></a>
-**Diagram: blue-green deployment with instant traffic cutover**
+**Figure 5.9.2: blue-green deployment with instant traffic cutover**
 
 ```mermaid
 flowchart TD
@@ -131,7 +131,7 @@ and if problems are detected, the canary is rolled back while only a
 small fraction of traffic was ever exposed to the issue.
 
 <a id="fig-canary-staged-rollout"></a>
-**Diagram: canary deployment staged traffic increase with rollback path**
+**Figure 5.9.3: canary deployment staged traffic increase with rollback path**
 
 ```mermaid
 flowchart LR

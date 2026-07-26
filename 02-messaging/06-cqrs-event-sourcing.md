@@ -56,7 +56,7 @@ question a reader asks constantly), and a schema denormalized for
 fast reads makes enforcing write-side invariants harder.
 
 <a id="fig-cqrs-write-read-model-split"></a>
-**Diagram: one write model feeding two independently-shaped, event-synchronized read models**
+**Figure 2.6.1: one write model feeding two independently-shaped, event-synchronized read models**
 
 ```mermaid
 flowchart LR
@@ -102,7 +102,7 @@ sequence of events for a given entity, rather than storing current state
 directly.
 
 <a id="fig-event-sourcing-fold-to-state"></a>
-**Diagram: an order's current state derived by folding over its full event history**
+**Figure 2.6.2: an order's current state derived by folding over its full event history**
 
 ```mermaid
 flowchart TD
@@ -162,7 +162,7 @@ replaying events *since* the last snapshot, not from the beginning of
 time.
 
 <a id="fig-snapshot-plus-replay"></a>
-**Diagram: reconstructing state from a snapshot plus only the events since it**
+**Figure 2.6.3: reconstructing state from a snapshot plus only the events since it**
 
 ```mermaid
 flowchart LR

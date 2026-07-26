@@ -55,7 +55,7 @@ original key space are now scattered essentially randomly across
 partitions.
 
 <a id="fig-range-vs-hash-partitioning"></a>
-**Diagram: range partitioning by key vs. hash partitioning by hash(key) mod 3**
+**Figure 1.8.1: range partitioning by key vs. hash partitioning by hash(key) mod 3**
 
 ```mermaid
 flowchart TD
@@ -111,7 +111,7 @@ Both nodes and keys are hashed onto the same circular hash space (a
 clockwise from the key's position on the ring.
 
 <a id="fig-consistent-hashing-ring"></a>
-**Diagram: nodes placed on a consistent-hashing ring, keys owned by the next node clockwise**
+**Figure 1.8.2: nodes placed on a consistent-hashing ring, keys owned by the next node clockwise**
 
 ```mermaid
 flowchart TD
@@ -143,7 +143,7 @@ slices are spread across many other nodes rather than dumping/absorbing
 one large contiguous chunk to/from a single neighbor.
 
 <a id="fig-virtual-nodes-comparison"></a>
-**Diagram: uneven arcs without virtual nodes vs. smoothed-out load with them**
+**Figure 1.8.3: uneven arcs without virtual nodes vs. smoothed-out load with them**
 
 ```mermaid
 flowchart LR

@@ -113,7 +113,7 @@ is not otherwise constrained.
 Consider a naive counter increment shared by two threads:
 
 <a id="fig-pseudocode-counter-increment"></a>
-*Pseudocode:*
+**Example 1.1.1: Pseudocode — a single-line increment that looks atomic but isn't**
 
 ```
 counter = counter + 1
@@ -122,7 +122,7 @@ counter = counter + 1
 This single line of source code is not atomic. It compiles to (roughly):
 
 <a id="fig-pseudocode-load-add-store"></a>
-*Pseudocode (compiled form):*
+**Example 1.1.2: Pseudocode — the LOAD/ADD/STORE steps `counter = counter + 1` actually compiles to**
 
 ```
 LOAD  counter -> register
@@ -134,7 +134,7 @@ Here it is as real, runnable code rather than pseudocode, so the bug is
 concrete rather than theoretical:
 
 <a id="fig-java-race-condition-demo"></a>
-*Java:*
+**Example 1.1.3: Java — two threads incrementing a shared counter, demonstrating a real lost-update bug**
 
 ```java
 public class RaceConditionDemo {
@@ -165,7 +165,7 @@ If two threads execute the increment concurrently, the scheduler can
 interleave them as:
 
 <a id="fig-race-condition-interleaving"></a>
-**Diagram: interleaved reads produce a lost update**
+**Figure 1.1.1: interleaved reads produce a lost update**
 
 ```mermaid
 sequenceDiagram
@@ -215,7 +215,7 @@ critical section and `unlock()` after leaving it. If another thread calls
 wait queue) until the holder calls `unlock()`.
 
 <a id="fig-java-mutex-increment"></a>
-*Java:*
+**Example 1.1.4: Java — fixing the lost update with a `synchronized` block around the increment**
 
 ```java
 private final Object lock = new Object();
@@ -231,7 +231,7 @@ void increment() {
 Fixing the interleaving from before:
 
 <a id="fig-mutex-fixes-interleaving"></a>
-**Diagram: a mutex serializes the two threads, so no update is lost**
+**Figure 1.1.2: a mutex serializes the two threads, so no update is lost**
 
 ```mermaid
 sequenceDiagram
@@ -263,7 +263,7 @@ Here CAS is not just described but used directly — this is roughly what a
 mutex's uncontended fast path is actually doing:
 
 <a id="fig-go-cas-spinlock"></a>
-*Go:*
+**Example 1.1.5: Go — a hand-rolled spinlock built directly on `CompareAndSwapInt32`**
 
 ```go
 var locked int32 // 0 = free, 1 = held
@@ -287,7 +287,7 @@ Go's standard library builds the same guarantee into a reusable type, so
 application code never has to hand-roll the CAS loop above:
 
 <a id="fig-go-mutex-counter"></a>
-*Go:*
+**Example 1.1.6: Go — `sync.Mutex` wrapping the same counter, without hand-rolling CAS**
 
 ```go
 type Counter struct {
@@ -316,7 +316,7 @@ be negative; `release()` atomically increments it and wakes a waiting
 thread if any are blocked.
 
 <a id="fig-python-semaphore"></a>
-*Python:*
+**Example 1.1.7: Python — `threading.Semaphore(3)` capping concurrent calls to a downstream dependency**
 
 ```python
 import threading
@@ -345,7 +345,7 @@ producer adds an item.
 A naive spin loop —
 
 <a id="fig-python-spin-loop"></a>
-*Python:*
+**Example 1.1.8: Python — a naive busy-wait spin loop that burns CPU checking an empty queue**
 
 ```python
 while queue.is_empty():
@@ -359,7 +359,7 @@ block, to be woken only when another thread signals the condition variable
 after changing the state the waiter cares about.
 
 <a id="fig-python-bounded-queue"></a>
-*Python:*
+**Example 1.1.9: Python — a bounded queue using `threading.Condition` to block without spinning**
 
 ```python
 import threading
@@ -403,7 +403,7 @@ window causes a permanently lost notification, known as the **lost wakeup**
 problem:
 
 <a id="fig-lost-wakeup-timeline"></a>
-**Diagram: a lost wakeup, caused by a non-atomic release-then-listen**
+**Figure 1.1.3: a lost wakeup, caused by a non-atomic release-then-listen**
 
 ```mermaid
 sequenceDiagram
@@ -440,7 +440,7 @@ lock and check again." Using `if` instead of `while` breaks that, because
 check forever after waking:
 
 <a id="fig-python-wait-if-broken"></a>
-*Python (broken):*
+**Example 1.1.10: Python — the broken `if`-based `get()` that pops from an empty queue after a stale wakeup**
 
 ```python
 def get(self):
@@ -456,7 +456,7 @@ Concretely, with two consumers `C1` and `C2` and one producer `P`, starting
 from an empty queue:
 
 <a id="fig-while-vs-if-timeline"></a>
-**Diagram: `if` lets a second, stale waiter pop from an empty queue**
+**Figure 1.1.4: `if` lets a second, stale waiter pop from an empty queue**
 
 ```mermaid
 sequenceDiagram
@@ -502,7 +502,7 @@ to distributed consensus, so it's worth being precise about the difference.
 cycle is waiting for, with no thread able to proceed.
 
 <a id="fig-deadlock-cycle"></a>
-**Diagram: a two-thread, two-lock cyclic wait**
+**Figure 1.1.5: a two-thread, two-lock cyclic wait**
 
 ```mermaid
 flowchart LR
@@ -519,7 +519,7 @@ dangerous in production: it's timing-dependent, not guaranteed to reproduce
 every run):
 
 <a id="fig-python-deadlock-demo"></a>
-*Python:*
+**Example 1.1.11: Python — a real, runnable two-lock deadlock caused by opposite acquisition order**
 
 ```python
 import threading
@@ -614,7 +614,7 @@ clocks, idempotency keys) exists because the network destroys the
 assumptions that made single-process synchronization tractable.
 
 <a id="fig-single-process-vs-distributed"></a>
-**Diagram: the guarantee CAS gives for free locally has to be rebuilt, at a cost, once the network is involved**
+**Figure 1.1.6: the guarantee CAS gives for free locally has to be rebuilt, at a cost, once the network is involved**
 
 ```mermaid
 flowchart TD

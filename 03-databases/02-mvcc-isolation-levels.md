@@ -69,7 +69,7 @@ anomalies they permit:
   individual check appeared valid at the time it ran.
 
 <a id="fig-write-skew-doctor-example"></a>
-**Diagram: write skew — two doctors each go off-call, leaving zero on call**
+**Figure 3.2.1: write skew — two doctors each go off-call, leaving zero on call**
 
 ```mermaid
 sequenceDiagram
@@ -145,7 +145,7 @@ transaction that hadn't committed yet at that point (or that committed
 after the reading transaction's snapshot was taken).
 
 <a id="fig-mvcc-row-versions-snapshot"></a>
-**Diagram: MVCC readers see different row versions based on their snapshot**
+**Figure 3.2.2: MVCC readers see different row versions based on their snapshot**
 
 ```mermaid
 flowchart TD

@@ -50,7 +50,7 @@ that already-struggling dependency, which is precisely the thundering-herd
 / synchronized-retry livelock pattern described in section 01 chapter 1.
 
 <a id="fig-head-of-line-blocking-retry"></a>
-**Diagram: an in-place retry loop on message 2 blocks every later message behind it**
+**Figure 2.4.1: an in-place retry loop on message 2 blocks every later message behind it**
 
 ```mermaid
 flowchart TD
@@ -91,7 +91,7 @@ architectural answers:
   given up on."
 
 <a id="fig-retry-topic-chain-to-dlq"></a>
-**Diagram: escalating retry topics with increasing delay, ending in the dead letter queue**
+**Figure 2.4.2: escalating retry topics with increasing delay, ending in the dead letter queue**
 
 ```mermaid
 flowchart LR

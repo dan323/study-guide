@@ -37,7 +37,7 @@ inverted relative to the "forward" representation of a document as a
 sequence of terms.
 
 <a id="fig-inverted-index-structure"></a>
-**Diagram: a forward index (document to terms) versus an inverted index (term to documents)**
+**Figure 3.8.1: a forward index (document to terms) versus an inverted index (term to documents)**
 
 ```mermaid
 flowchart LR

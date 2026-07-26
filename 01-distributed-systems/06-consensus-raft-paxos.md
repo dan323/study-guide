@@ -76,7 +76,7 @@ separate sub-problems: leader election, log replication, and safety.
 **Roles.** Every node is in one of three states at any time:
 
 <a id="fig-raft-node-states"></a>
-**Diagram: Raft's three node states and the transitions between them**
+**Figure 1.6.1: Raft's three node states and the transitions between them**
 
 ```mermaid
 stateDiagram-v2
@@ -116,7 +116,7 @@ node's timeout almost always fires first, so it usually collects a
 majority before anyone else even becomes a candidate.
 
 <a id="fig-raft-election-after-crash"></a>
-**Diagram: a 5-node Raft cluster electing a new leader after the term-4 leader crashes**
+**Figure 1.6.2: a 5-node Raft cluster electing a new leader after the term-4 leader crashes**
 
 ```mermaid
 sequenceDiagram
@@ -151,7 +151,7 @@ they learn the commit point (via the leader's next heartbeat, which
 piggybacks the current commit index).
 
 <a id="fig-raft-log-replication-commit"></a>
-**Diagram: a client write replicated to followers and committed once a majority acks**
+**Figure 1.6.3: a client write replicated to followers and committed once a majority acks**
 
 ```mermaid
 sequenceDiagram
@@ -241,7 +241,7 @@ specific, common instance of this more general R+W>N pattern, not a
 separate idea.
 
 <a id="fig-quorum-read-write-overlap"></a>
-**Diagram: read and write quorums of 3 out of 5 nodes guaranteed to overlap**
+**Figure 1.6.4: read and write quorums of 3 out of 5 nodes guaranteed to overlap**
 
 ```mermaid
 flowchart TD

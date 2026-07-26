@@ -107,7 +107,7 @@ The same calculation as a reusable function, for when this needs to be more
 than a one-off back-of-envelope estimate:
 
 <a id="fig-python-bdp-calculator"></a>
-*Python:*
+**Example 1.2.1: Python — computing the bandwidth-delay product and a window's utilization of it**
 
 ```python
 def bandwidth_delay_product_bytes(bandwidth_bps: float, rtt_seconds: float) -> float:
@@ -165,7 +165,7 @@ application actually experiences. The full latency budget for a single
 request typically looks like:
 
 <a id="fig-latency-budget-chain"></a>
-**Diagram: where a single request's latency budget actually goes**
+**Figure 1.2.1: where a single request's latency budget actually goes**
 
 ```mermaid
 flowchart LR
@@ -231,7 +231,7 @@ specifically because averaging or even p50/p95 thinking badly
 under-describes fan-out systems.
 
 <a id="fig-hedged-vs-tied-requests"></a>
-**Diagram: hedged vs. tied requests**
+**Figure 1.2.2: hedged vs. tied requests**
 
 ```mermaid
 sequenceDiagram
@@ -260,7 +260,7 @@ doubling load on every request rather than only the slow ones. A minimal
 hedging implementation, to make the mechanism concrete:
 
 <a id="fig-go-hedged-request"></a>
-*Go:*
+**Example 1.2.2: Go — a hedged-request implementation racing a backup call after a delay threshold**
 
 ```go
 func hedgedGet(
@@ -345,7 +345,7 @@ loss-based congestion signals less punishing.
 ### Sequence: a full request across a WAN, annotated
 
 <a id="fig-wan-request-sequence"></a>
-**Diagram: first-byte latency breakdown for a fresh WAN connection**
+**Figure 1.2.3: first-byte latency breakdown for a fresh WAN connection**
 
 ```mermaid
 sequenceDiagram

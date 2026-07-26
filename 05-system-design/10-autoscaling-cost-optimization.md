@@ -60,7 +60,7 @@ increased" and "new capacity is actually serving traffic," during which
 existing capacity must absorb the full spike alone.
 
 <a id="fig-reactive-scaling-lag"></a>
-**Diagram: reactive autoscaling pipeline from load increase to traffic routing**
+**Figure 5.10.1: reactive autoscaling pipeline from load increase to traffic routing**
 
 ```mermaid
 flowchart LR

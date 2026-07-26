@@ -65,7 +65,7 @@ the key-agreement process itself from eavesdropping or tampering — all
 before a single byte of application data is exchanged.
 
 <a id="fig-tls13-handshake"></a>
-**Diagram: TLS 1.3 handshake completing key exchange and server authentication in one round trip**
+**Figure 4.2.1: TLS 1.3 handshake completing key exchange and server authentication in one round trip**
 
 ```mermaid
 sequenceDiagram
@@ -139,7 +139,7 @@ the transport layer, before any application-level authentication even
 begins.
 
 <a id="fig-mtls-handshake"></a>
-**Diagram: mTLS handshake where both client and server present and verify certificates**
+**Figure 4.2.2: mTLS handshake where both client and server present and verify certificates**
 
 ```mermaid
 sequenceDiagram

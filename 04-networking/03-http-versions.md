@@ -75,7 +75,7 @@ delivery of an already-ready response on stream 5, because they're not
 strictly serialized on the connection anymore.
 
 <a id="fig-http1-vs-http2-multiplexing"></a>
-**Diagram: HTTP/1.1's parallel serial connections versus HTTP/2's single multiplexed connection**
+**Figure 4.3.1: HTTP/1.1's parallel serial connections versus HTTP/2's single multiplexed connection**
 
 ```mermaid
 flowchart LR
@@ -135,7 +135,7 @@ continue delivering data uninterrupted, because QUIC's ordering
 guarantee is scoped per-stream, not per-connection.
 
 <a id="fig-http2-vs-http3-hol-blocking"></a>
-**Diagram: a lost TCP segment blocking all HTTP/2 streams versus QUIC isolating loss per stream**
+**Figure 4.3.2: a lost TCP segment blocking all HTTP/2 streams versus QUIC isolating loss per stream**
 
 ```mermaid
 flowchart TD

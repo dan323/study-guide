@@ -74,6 +74,9 @@ This is precisely why a plain (non-`volatile`, non-`synchronized`)
 boolean flag used to signal one thread to stop from another is a genuine,
 real bug, not a theoretical nitpick:
 
+<a id="fig-java-nonvolatile-flag"></a>
+**Example 1.11.1: Java — a non-volatile boolean stop flag that may never become visible to the worker thread**
+
 ```java
 class Worker extends Thread {
     private boolean running = true; // BUG: no visibility guarantee
@@ -106,6 +109,9 @@ reads and writes of that specific field — it does **not** provide
 atomicity for compound operations. This is one of the most common,
 concrete Java concurrency bugs:
 
+<a id="fig-java-volatile-not-atomic"></a>
+**Example 1.11.2: Java — `volatile int` with `counter++`, still not atomic despite the visibility guarantee**
+
 ```java
 private volatile int counter = 0;
 
@@ -132,6 +138,9 @@ internally to provide genuinely atomic compound operations like
 `incrementAndGet()`, or a `synchronized` block/method around the
 read-modify-write, or a `java.util.concurrent.locks.Lock` implementation.
 
+<a id="fig-java-atomicinteger-fix"></a>
+**Example 1.11.3: Java — `AtomicInteger.incrementAndGet()` providing genuine CAS-based atomicity**
+
 ```java
 private final AtomicInteger counter = new AtomicInteger(0);
 
@@ -156,6 +165,9 @@ grants access in roughly the order threads requested it, at a real
 throughput cost, versus the default unfair lock, which is faster on
 average but can, in principle, let a newly-arriving thread barge ahead of
 one that's been waiting far longer).
+
+<a id="fig-java-reentrantlock-trylock"></a>
+**Example 1.11.4: Java — `ReentrantLock` with `tryLock()` and a mandatory `finally` unlock**
 
 ```java
 private final ReentrantLock lock = new ReentrantLock();
@@ -265,6 +277,9 @@ discipline above.
 
 Chapter 1's abstract deadlock example (two threads acquiring two locks in
 opposite order) is directly reproducible in Java:
+
+<a id="fig-java-concrete-deadlock"></a>
+**Example 1.11.5: Java — a live, reproducible deadlock from two threads locking in opposite order**
 
 ```java
 Object lockA = new Object();

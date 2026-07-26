@@ -52,7 +52,7 @@ message broker so downstream services (shipping, notifications, analytics)
 can react. The naive implementation does these as two separate operations:
 
 <a id="fig-naive-dual-write-crash-gap"></a>
-**Diagram: a crash between the DB commit and the publish leaves the event unpublished**
+**Figure 2.5.1: a crash between the DB commit and the publish leaves the event unpublished**
 
 ```mermaid
 sequenceDiagram
@@ -91,7 +91,7 @@ transaction, they are atomic by construction: either both the order row
 and the outbox row are committed, or neither is.
 
 <a id="fig-transactional-outbox-relay"></a>
-**Diagram: the outbox table commits atomically with business data, then a relay publishes it**
+**Figure 2.5.2: the outbox table commits atomically with business data, then a relay publishes it**
 
 ```mermaid
 sequenceDiagram
@@ -149,7 +149,7 @@ triggers, also insert a record into an **inbox table** keyed by the
 event's unique ID.
 
 <a id="fig-inbox-dedup-check"></a>
-**Diagram: the inbox table detects and skips a redelivered event within the same transaction**
+**Figure 2.5.3: the inbox table detects and skips a redelivered event within the same transaction**
 
 ```mermaid
 sequenceDiagram
@@ -202,7 +202,7 @@ a database-level rollback, because there is no database-level mechanism
 that spans multiple independent services.
 
 <a id="fig-saga-payment-failure-compensation"></a>
-**Diagram: a saga's payment step fails, triggering a compensating transaction on inventory**
+**Figure 2.5.4: a saga's payment step fails, triggering a compensating transaction on inventory**
 
 ```mermaid
 sequenceDiagram

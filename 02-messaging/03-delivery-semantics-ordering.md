@@ -46,7 +46,7 @@ it receives confirmation. If the message is lost in transit, or the
 receiver crashes before processing it, it is simply gone.
 
 <a id="fig-at-most-once-delivery"></a>
-**Diagram: at-most-once delivery — no retry, so a lost message is gone forever**
+**Figure 2.3.1: at-most-once delivery — no retry, so a lost message is gone forever**
 
 ```mermaid
 sequenceDiagram
@@ -70,7 +70,7 @@ confirmation itself is lost or delayed even though the message was
 actually received and handled.
 
 <a id="fig-at-least-once-duplicate-delivery"></a>
-**Diagram: at-least-once delivery — a lost ack triggers a retry and duplicate processing**
+**Figure 2.3.2: at-least-once delivery — a lost ack triggers a retry and duplicate processing**
 
 ```mermaid
 sequenceDiagram
@@ -121,7 +121,7 @@ precision that separates a strong Staff-level answer from a buzzword
 answer.
 
 <a id="fig-exactly-once-reframed"></a>
-**Diagram: true exactly-once delivery is impossible; the achievable equivalent is at-least-once plus idempotency**
+**Figure 2.3.3: true exactly-once delivery is impossible; the achievable equivalent is at-least-once plus idempotency**
 
 ```mermaid
 flowchart TD
@@ -199,7 +199,7 @@ matters to downstream consumers — no coarser (unnecessary hot-spotting)
 and no finer (loses the required ordering guarantee).
 
 <a id="fig-partition-key-order-vs-uuid"></a>
-**Diagram: keying by order ID preserves order; keying by random UUID scatters an order's events**
+**Figure 2.3.4: keying by order ID preserves order; keying by random UUID scatters an order's events**
 
 ```mermaid
 flowchart LR

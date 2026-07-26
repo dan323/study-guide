@@ -50,7 +50,7 @@ actual data (or pointers to it), also kept in sorted order and typically
 linked together for efficient range scans.
 
 <a id="fig-btree-structure"></a>
-**Diagram: a B-tree's balanced page structure with sorted, linked leaf pages**
+**Figure 3.4.1: a B-tree's balanced page structure with sorted, linked leaf pages**
 
 ```mermaid
 flowchart TD
@@ -94,7 +94,7 @@ recovery (directly reusing chapter 1's WAL mechanism, applied here to
 protect the memtable's contents rather than a whole transaction).
 
 <a id="fig-lsm-tree-write-path"></a>
-**Diagram: an LSM tree's write path — WAL, memtable, SSTable flush, compaction**
+**Figure 3.4.2: an LSM tree's write path — WAL, memtable, SSTable flush, compaction**
 
 ```mermaid
 flowchart TD
@@ -159,7 +159,7 @@ Two mechanisms mitigate this:
   I/O bandwidth (too much, too aggressive compaction).
 
 <a id="fig-lsm-tree-read-path"></a>
-**Diagram: an LSM tree read checking the memtable then each SSTable with bloom filters**
+**Figure 3.4.3: an LSM tree read checking the memtable then each SSTable with bloom filters**
 
 ```mermaid
 flowchart LR

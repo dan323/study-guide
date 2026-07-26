@@ -41,7 +41,7 @@ by network conditions) to that specific user, rather than always to a
 single, fixed origin.
 
 <a id="fig-cdn-edge-locations"></a>
-**Diagram: origin server populating geographically distributed CDN edge locations**
+**Figure 4.6.1: origin server populating geographically distributed CDN edge locations**
 
 ```mermaid
 flowchart TD

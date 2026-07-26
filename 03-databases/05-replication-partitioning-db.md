@@ -48,7 +48,7 @@ concurrently replicated tables compared to physical replication's exact
 byte-level fidelity.
 
 <a id="fig-physical-vs-logical-replication"></a>
-**Diagram: physical replication ships WAL bytes; logical replication decodes row-level changes**
+**Figure 3.5.1: physical replication ships WAL bytes; logical replication decodes row-level changes**
 
 ```mermaid
 flowchart LR
@@ -157,7 +157,7 @@ they typically are in a relational database (where table partitioning and
 streaming replication are unrelated features).
 
 <a id="fig-hash-ring-replication-factor"></a>
-**Diagram: a consistent-hash ring where a key's partition owner replicates to the next N nodes**
+**Figure 3.5.2: a consistent-hash ring where a key's partition owner replicates to the next N nodes**
 
 ```mermaid
 flowchart TD

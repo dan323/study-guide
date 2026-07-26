@@ -35,7 +35,7 @@ derived quantities, each building on the last, using explicitly stated
 (and explicitly approximate) assumptions at every step:
 
 <a id="fig-capacity-estimation-workflow"></a>
-**Diagram: derived-quantity workflow from user count to server/shard count**
+**Figure 5.2.1: derived-quantity workflow from user count to server/shard count**
 
 ```mermaid
 flowchart TD

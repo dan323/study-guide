@@ -71,7 +71,7 @@ architecture), specific headers (routing based on an API version header,
 or a feature-flag cookie), or even the request body.
 
 <a id="fig-l7-content-based-routing"></a>
-**Diagram: an L7 load balancer routing requests by URL path and header content**
+**Figure 4.7.1: an L7 load balancer routing requests by URL path and header content**
 
 ```mermaid
 flowchart TD
@@ -141,7 +141,7 @@ overhead is proportionally smaller relative to the more targeted traffic
 already reaching that tier.
 
 <a id="fig-l4-l7-layered-architecture"></a>
-**Diagram: an L4 load balancer distributing connections across a pool of L7 load balancers**
+**Figure 4.7.2: an L4 load balancer distributing connections across a pool of L7 load balancers**
 
 ```mermaid
 flowchart TD

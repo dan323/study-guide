@@ -57,7 +57,7 @@ independent units of work (send emails, resize images, process payments)
 across many worker processes.
 
 <a id="fig-competing-consumers-queue"></a>
-**Diagram: a queue delivers each message to exactly one of several competing consumers**
+**Figure 2.1.1: a queue delivers each message to exactly one of several competing consumers**
 
 ```mermaid
 flowchart LR
@@ -90,7 +90,7 @@ independently — publishing an event doesn't remove it for other
 subscribers, and each subscriber tracks its own consumption independently.
 
 <a id="fig-pubsub-broadcast-fanout"></a>
-**Diagram: pub/sub fans out one published message to every independent subscriber**
+**Figure 2.1.2: pub/sub fans out one published message to every independent subscriber**
 
 ```mermaid
 flowchart LR
@@ -129,7 +129,7 @@ consumers **pull** from the log at whatever position (offset) they choose,
 and the log doesn't change as a result of being read.
 
 <a id="fig-log-broker-independent-offsets"></a>
-**Diagram: independent consumers reading the same durable log at different offsets**
+**Figure 2.1.3: independent consumers reading the same durable log at different offsets**
 
 ```mermaid
 flowchart TD

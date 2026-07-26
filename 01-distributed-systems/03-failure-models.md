@@ -60,7 +60,7 @@ a faulty component is allowed to be. Each model is strictly more general
 (and harder to tolerate) than the one before it.
 
 <a id="fig-failure-model-hierarchy"></a>
-**Diagram: the failure model hierarchy, from crash-stop to Byzantine**
+**Figure 1.3.1: the failure model hierarchy, from crash-stop to Byzantine**
 
 ```mermaid
 flowchart TD
@@ -144,7 +144,7 @@ a message to node B and waits for a reply. After some interval passes with
 no reply, A must decide: is B dead, or just slow?
 
 <a id="fig-slow-vs-dead-node"></a>
-**Diagram: node A cannot distinguish a slow B from a dead B after a timeout**
+**Figure 1.3.2: node A cannot distinguish a slow B from a dead B after a timeout**
 
 ```mermaid
 sequenceDiagram
@@ -302,7 +302,7 @@ A request can fail in every one of these ways, all indistinguishable from
 the client's point of view without additional protocol design:
 
 <a id="fig-partial-failure-paths"></a>
-**Diagram: five indistinguishable ways a client request can fail to complete**
+**Figure 1.3.3: five indistinguishable ways a client request can fail to complete**
 
 ```mermaid
 flowchart TD
@@ -338,7 +338,7 @@ requests, and — if not designed against it — still willing to make
 decisions independently, which is exactly how split-brain happens.
 
 <a id="fig-network-partition-two-groups"></a>
-**Diagram: a 2-node partition and a 1-node partition unable to reach each other**
+**Figure 1.3.4: a 2-node partition and a 1-node partition unable to reach each other**
 
 ```mermaid
 flowchart LR

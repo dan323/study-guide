@@ -51,7 +51,7 @@ Staff-level thinking (failure modes, tradeoffs, what breaks at scale).
 A widely effective, general-purpose allocation for a 45-minute interview:
 
 <a id="fig-45min-interview-timeline"></a>
-**Diagram: five-phase time allocation for a 45-minute system design interview**
+**Figure 5.1.1: five-phase time allocation for a 45-minute system design interview**
 
 ```mermaid
 flowchart LR

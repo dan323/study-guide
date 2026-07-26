@@ -68,7 +68,7 @@ paying handshake and slow-start costs on effectively every single
 incoming request the service handles.
 
 <a id="fig-connection-pool-checkout-flow"></a>
-**Diagram: an application checking out and returning a pooled database connection**
+**Figure 4.8.1: an application checking out and returning a pooled database connection**
 
 ```mermaid
 sequenceDiagram
@@ -146,7 +146,7 @@ that require different fixes:
   the exhaustion is delayed, not fixed, by a bigger pool.)
 
 <a id="fig-pool-exhaustion-diagnosis"></a>
-**Diagram: diagnosing pool exhaustion as a capacity shortfall versus a connection leak**
+**Figure 4.8.2: diagnosing pool exhaustion as a capacity shortfall versus a connection leak**
 
 ```mermaid
 flowchart TD

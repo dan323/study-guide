@@ -47,7 +47,7 @@ of the transaction) or `SELECT ... FOR SHARE` (a shared lock, allowing
 other readers but blocking writers).
 
 <a id="fig-pessimistic-lock-blocking"></a>
-**Diagram: a `SELECT ... FOR UPDATE` blocks a second transaction until the first commits**
+**Figure 3.3.1: a `SELECT ... FOR UPDATE` blocks a second transaction until the first commits**
 
 ```mermaid
 sequenceDiagram
@@ -81,7 +81,7 @@ Two transactions acquiring locks on the same two rows in opposite order
 produce a classic deadlock:
 
 <a id="fig-pessimistic-lock-deadlock-cycle"></a>
-**Diagram: two transactions acquiring row locks in opposite order deadlock**
+**Figure 3.3.2: two transactions acquiring row locks in opposite order deadlock**
 
 ```mermaid
 flowchart LR
@@ -115,7 +115,7 @@ rejected, and the application must handle the conflict — typically by
 retrying the entire operation against the now-current data.
 
 <a id="fig-optimistic-lock-version-conflict"></a>
-**Diagram: optimistic locking detects a version mismatch at commit time**
+**Figure 3.3.3: optimistic locking detects a version mismatch at commit time**
 
 ```mermaid
 sequenceDiagram

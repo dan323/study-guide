@@ -64,7 +64,7 @@ usually behaves," a large φ means "this gap is now extremely unlikely if
 the node were actually still alive and just following its normal pattern."
 
 <a id="fig-phi-accrual-pipeline"></a>
-**Diagram: phi-accrual failure detection pipeline from heartbeat history to suspicion**
+**Figure 1.10.1: phi-accrual failure detection pipeline from heartbeat history to suspicion**
 
 ```mermaid
 flowchart TD
@@ -116,7 +116,7 @@ SWIM decomposes into two mechanisms:
    indirect probes succeed either is the member marked as suspected.
 
 <a id="fig-swim-indirect-probe"></a>
-**Diagram: SWIM's indirect probe via helper nodes after a direct probe times out**
+**Figure 1.10.2: SWIM's indirect probe via helper nodes after a direct probe times out**
 
 ```mermaid
 sequenceDiagram

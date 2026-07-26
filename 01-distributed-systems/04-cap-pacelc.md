@@ -68,7 +68,7 @@ preserve consistency, or both accept it and the system is no longer
 consistent.
 
 <a id="fig-cap-partition-choice"></a>
-**Diagram: during a partition, a system must choose CP or AP**
+**Figure 1.4.1: during a partition, a system must choose CP or AP**
 
 ```mermaid
 flowchart TD
@@ -133,7 +133,7 @@ replicas asynchronously — lower latency, but a read hitting a different
 replica milliseconds later might return stale data.
 
 <a id="fig-pacelc-latency-consistency"></a>
-**Diagram: PACELC's normal-operation tradeoff between latency and consistency**
+**Figure 1.4.2: PACELC's normal-operation tradeoff between latency and consistency**
 
 ```mermaid
 flowchart TD

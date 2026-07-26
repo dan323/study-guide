@@ -93,7 +93,7 @@ physical clocks:
   counter to `max(local_counter, t) + 1` before processing the message.
 
 <a id="fig-lamport-clock-exchange"></a>
-**Diagram: two processes exchanging messages while incrementing Lamport counters**
+**Figure 1.9.1: two processes exchanging messages while incrementing Lamport counters**
 
 ```mermaid
 sequenceDiagram
@@ -141,7 +141,7 @@ collapsing everything into one shared integer:
   then increments its own entry.
 
 <a id="fig-vector-clock-concurrent-detection"></a>
-**Diagram: vector clocks showing P1 and P3's unrelated events as concurrent**
+**Figure 1.9.2: vector clocks showing P1 and P3's unrelated events as concurrent**
 
 ```mermaid
 sequenceDiagram

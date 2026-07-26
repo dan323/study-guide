@@ -47,7 +47,7 @@ has to read all 50 columns' worth of data for every row scanned, because
 they're physically interleaved together on disk.
 
 <a id="fig-row-vs-column-storage"></a>
-**Diagram: row-oriented storage interleaves columns; column-oriented storage keeps each contiguous**
+**Figure 3.11.1: row-oriented storage interleaves columns; column-oriented storage keeps each contiguous**
 
 ```mermaid
 flowchart TD
@@ -160,7 +160,7 @@ same data at a scale and speed the OLTP system was never designed to
 provide.
 
 <a id="fig-oltp-clickhouse-cdc-pipeline"></a>
-**Diagram: an OLTP database feeding ClickHouse via a CDC/event pipeline for analytics**
+**Figure 3.11.2: an OLTP database feeding ClickHouse via a CDC/event pipeline for analytics**
 
 ```mermaid
 flowchart LR

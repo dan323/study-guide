@@ -45,7 +45,7 @@ review, but is written assuming you have read what came before it in the
 same directory.
 
 <a id="fig-handbook-section-dependencies"></a>
-**Diagram: dependency order between the handbook's sections**
+**Figure 0.0.1: dependency order between the handbook's sections**
 
 ```mermaid
 flowchart TD

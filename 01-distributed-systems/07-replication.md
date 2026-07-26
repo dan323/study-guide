@@ -39,7 +39,7 @@ served from the leader (freshest) or from followers (cheaper, but
 potentially stale, per chapter 5's read-your-writes discussion).
 
 <a id="fig-single-leader-topology"></a>
-**Diagram: single-leader topology with writes through the leader, reads from followers**
+**Figure 1.7.1: single-leader topology with writes through the leader, reads from followers**
 
 ```mermaid
 flowchart LR
@@ -89,7 +89,7 @@ other — typically one leader per data center or region, so local writes
 avoid a cross-region round trip.
 
 <a id="fig-multi-leader-topology"></a>
-**Diagram: two regional leaders accepting local writes and replicating bidirectionally**
+**Figure 1.7.2: two regional leaders accepting local writes and replicating bidirectionally**
 
 ```mermaid
 flowchart LR
@@ -143,7 +143,7 @@ recent version among their responses, with R + W > N guaranteeing overlap
 (exactly the quorum mathematics introduced in chapter 6).
 
 <a id="fig-leaderless-quorum-write"></a>
-**Diagram: a leaderless write succeeding once W=2 of 3 nodes acknowledge**
+**Figure 1.7.3: a leaderless write succeeding once W=2 of 3 nodes acknowledge**
 
 ```mermaid
 sequenceDiagram

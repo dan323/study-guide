@@ -42,7 +42,7 @@ to observe *before* eventually.
 ### The spectrum, ordered from strongest to weakest
 
 <a id="fig-consistency-spectrum"></a>
-**Diagram: the consistency spectrum from linearizability to eventual consistency**
+**Figure 1.5.1: the consistency spectrum from linearizability to eventual consistency**
 
 ```mermaid
 flowchart LR
@@ -68,7 +68,7 @@ A completes before operation B begins (in real time), every observer must
 see A before B.
 
 <a id="fig-linearizability-read-after-ack"></a>
-**Diagram: under linearizability, every reader sees the write immediately after its ack**
+**Figure 1.5.2: under linearizability, every reader sees the write immediately after its ack**
 
 ```mermaid
 sequenceDiagram
@@ -133,7 +133,7 @@ relative to A/B's exchange — there's no causal link, so no ordering
 requirement exists between them.
 
 <a id="fig-causal-consistency-comment-thread"></a>
-**Diagram: causally related posts are ordered for all; unrelated post C is not**
+**Figure 1.5.3: causally related posts are ordered for all; unrelated post C is not**
 
 ```mermaid
 sequenceDiagram

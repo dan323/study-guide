@@ -78,7 +78,7 @@ A circuit breaker wraps calls to a dependency and tracks their success/
 failure rate, moving between three states:
 
 <a id="fig-circuit-breaker-states"></a>
-**Diagram: circuit breaker state transitions between closed, open, and half-open**
+**Figure 5.7.1: circuit breaker state transitions between closed, open, and half-open**
 
 ```mermaid
 stateDiagram-v2
@@ -132,7 +132,7 @@ point of failure spreading blast radius across functionality that should
 have been entirely unaffected.
 
 <a id="fig-bulkhead-thread-pools"></a>
-**Diagram: shared thread pool starvation versus isolated bulkheaded pools**
+**Figure 5.7.2: shared thread pool starvation versus isolated bulkheaded pools**
 
 ```mermaid
 flowchart TD
@@ -174,7 +174,7 @@ failures) applied to individual attempts while the circuit remains
 closed.
 
 <a id="fig-resilience-patterns-combined"></a>
-**Diagram: request flow through bulkhead, circuit breaker, and retry layers**
+**Figure 5.7.3: request flow through bulkhead, circuit breaker, and retry layers**
 
 ```mermaid
 flowchart LR
