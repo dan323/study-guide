@@ -1,0 +1,309 @@
+# Partitioning and Sharding
+
+## Motivation
+
+Replication (chapter 7) solves durability and read scaling by keeping
+multiple full copies of the same data. It does nothing for **write
+scaling** or for datasets too large to fit on one machine — every replica
+still holds the entire dataset. Partitioning (also called sharding) solves
+the complementary problem: splitting the dataset itself across multiple
+nodes, so that no single node needs to hold, or handle write traffic for,
+all of it. Real systems combine both: partition the data for scale, then
+replicate each partition for durability and read throughput.
+
+Staff-level interviews use partitioning questions to test whether you can
+reason about the two failure modes that dominate real partitioned
+systems: **hot spots** (an uneven key distribution overloading one
+partition while others sit idle) and **resharding** (what happens when you
+need to change the partitioning scheme on a live system with zero, or
+minimal, downtime). Both come up in essentially every "design a system
+that needs to scale writes" interview question.
+
+## Intuition
+
+Partitioning is the difference between one librarian trying to personally
+handle every book in a library system, versus splitting the collection
+across multiple branch libraries, each with its own librarian, so requests
+for different books can be handled in parallel by different people. The
+hard part isn't splitting the books up once — it's deciding *which* books
+go to *which* branch such that no single branch ends up handling
+disproportionately more traffic than the others (a hot spot), and figuring
+out how to move books between branches later, when you open a new branch,
+without making the whole library unusable during the move.
+
+## Deep explanation
+
+### Partitioning strategies
+
+**Range partitioning** assigns contiguous ranges of the key space to each
+partition (e.g., usernames A–F to partition 1, G–M to partition 2, and so
+on). This preserves the ability to do efficient range scans (fetch all
+keys between X and Y from a small number of partitions), which is valuable
+for time-series data and sorted access patterns. Its weakness is uneven
+load: if key access isn't uniformly distributed across the range (which is
+almost always true in practice — timestamps concentrate writes on whatever
+range represents "now," and alphabetic name distributions are famously
+non-uniform), some partitions become hot while others are nearly idle.
+
+**Hash partitioning** applies a hash function to the key and assigns the
+partition based on the hash value (typically `hash(key) mod N` or a range
+over the hash output space). This spreads keys near-uniformly across
+partitions regardless of the natural key distribution, directly solving
+range partitioning's hot-spot problem — at the cost of destroying any
+ability to do efficient range scans, since keys that were adjacent in the
+original key space are now scattered essentially randomly across
+partitions.
+
+```mermaid
+flowchart TD
+    subgraph Range Partitioning
+        RA["Keys A-F"] --> RP1[Partition 1]
+        RB["Keys G-M"] --> RP2[Partition 2]
+        RC["Keys N-Z"] --> RP3[Partition 3]
+        RNote["Efficient range scans,<br/>but uneven load if keys<br/>aren't uniformly distributed"]
+    end
+    subgraph Hash Partitioning
+        HA["hash(key) mod 3 = 0"] --> HP1[Partition 1]
+        HB["hash(key) mod 3 = 1"] --> HP2[Partition 2]
+        HC["hash(key) mod 3 = 2"] --> HP3[Partition 3]
+        HNote["Even load distribution,<br/>but no efficient range scans"]
+    end
+```
+
+**Directory-based / dynamic partitioning** maintains an explicit lookup
+table (often itself stored in a strongly consistent coordination service —
+tying back to chapter 6) mapping key ranges or hash buckets to specific
+nodes. This adds a layer of indirection but makes rebalancing far more
+flexible — you update the directory rather than re-deriving every key's
+location from a formula, which matters enormously for resharding, covered
+below.
+
+### The naive `mod N` scheme, and why it breaks on resharding
+
+The simplest hash partitioning scheme — `partition = hash(key) mod N` —
+has a serious flaw that only shows up when N changes. Adding or removing a
+single node changes `N`, and because the modulo operation depends on the
+exact value of `N`, changing `N` reshuffles the partition assignment for
+*almost every key in the dataset*, not just a proportional fraction of
+them.
+
+```
+N = 4:  hash(key) mod 4
+N = 5:  hash(key) mod 5    <- adding one node
+
+For a given hash value, going from mod 4 to mod 5 changes the result
+for the overwhelming majority of keys, not just ~20% of them.
+```
+
+This means adding one node to a 4-node cluster using naive `mod N`
+partitioning forces you to move nearly the entire dataset around to
+re-establish correct partition assignment — a catastrophic amount of
+unnecessary data movement for a routine capacity change.
+
+### Consistent hashing
+
+**Consistent hashing** (Karger et al., 1997) solves exactly this problem.
+Both nodes and keys are hashed onto the same circular hash space (a
+"ring"); each key is assigned to the first node encountered walking
+clockwise from the key's position on the ring.
+
+```mermaid
+flowchart TD
+    subgraph "Hash ring (0 to 2^32-1, wrapping)"
+        direction LR
+        N1["Node A<br/>(hash position)"] --> N2["Node B<br/>(hash position)"]
+        N2 --> N3["Node C<br/>(hash position)"]
+        N3 --> N1
+    end
+```
+
+Adding a new node inserts it at one position on the ring; only the keys
+that fall between the new node's position and the previous node clockwise
+from it need to move — everything else on the ring is unaffected. Removing
+a node similarly only affects the keys that were assigned to it, which
+now fall to the next node clockwise. This bounds data movement to roughly
+`1/N` of the dataset per node added or removed, instead of "almost
+everything," which is the entire reason consistent hashing is the standard
+technique underlying distributed caches, distributed hash tables, and
+many distributed databases' partitioning layers.
+
+A refinement worth knowing: naive consistent hashing with one ring
+position per node can still produce uneven load if nodes land unluckily
+close together on the ring. The standard fix is **virtual nodes**: each
+physical node is assigned many positions on the ring (dozens to hundreds),
+so load imbalance from any individual unlucky placement averages out, and
+when a physical node is added or removed, its many small virtual-node
+slices are spread across many other nodes rather than dumping/absorbing
+one large contiguous chunk to/from a single neighbor.
+
+```mermaid
+flowchart LR
+    subgraph "Without virtual nodes"
+        A1["Node A"] -->|"large arc,<br/>uneven"| A2["Node B"]
+    end
+    subgraph "With virtual nodes"
+        B1["A-1"] --> B2["B-1"] --> B3["A-2"] --> B4["C-1"] --> B5["B-2"] --> B6["A-3"]
+        BNote["Each physical node owns many<br/>small, scattered arcs — load and<br/>rebalancing cost both smooth out"]
+    end
+```
+
+### Hot spots beyond key distribution
+
+Even with perfectly even hash-based key distribution, hot spots can still
+occur at the *access pattern* level rather than the storage level: a single
+extremely popular key (a viral post, a celebrity's account, a
+flash-sale product) can receive disproportionate read or write traffic
+regardless of how evenly keys are distributed across partitions, because
+the problem isn't which partition the key lives on — it's that one
+specific key is simply far hotter than the rest. Mitigations include:
+
+- **Caching** the hot key aggressively in front of the partitioned store
+  (covered in depth in the system design chapters).
+- **Splitting a hot key's writes** across multiple sub-keys (e.g.,
+  appending a random suffix to spread a single logical counter's
+  increments across several physical keys, then summing them on read) —
+  directly trading read simplicity for write scalability.
+- **Application-level detection and special-casing** of known hot keys
+  (celebrity accounts, trending products) with dedicated capacity or
+  caching strategies, rather than assuming uniform hashing alone will
+  handle every workload's actual access skew.
+
+### Secondary indexes across partitions
+
+Partitioning primary data by a key is straightforward; supporting queries
+on *other* attributes (secondary indexes) across a partitioned dataset is
+not, and there are two standard approaches with a direct tradeoff:
+
+- **Local (document-partitioned) secondary indexes**: each partition
+  maintains an index only over its own local data. A query on the
+  secondary attribute must be broadcast to every partition (scatter-
+  gather), since the matching rows could be on any of them. Writes are
+  cheap (only touch the local partition), reads are expensive (fan out
+  everywhere) — and note this directly reintroduces chapter 2's tail
+  latency amplification problem: a scatter-gather query's latency is
+  gated by the slowest partition it touches.
+- **Global (term-partitioned) secondary indexes**: the index itself is
+  partitioned by the indexed attribute (not by the primary key), so a
+  query on that attribute hits only the relevant index partition(s)
+  directly. Reads are cheap (no fan-out), but a single write may now need
+  to update an index partition different from the one holding the primary
+  data — usually asynchronously, meaning the secondary index can lag
+  behind the primary data (another instance of the consistency-model
+  tradeoffs from chapter 5, applied to indexing specifically).
+
+### Rebalancing operationally
+
+Beyond the choice of scheme, real resharding operations need to satisfy
+three practical constraints simultaneously: the cluster should stay
+available and correct throughout the move (no window where a key is
+unreachable or has two disagreeing owners), the move should be automatable
+rather than requiring manual intervention for each partition, and the
+system shouldn't move dramatically more data than the minimum required by
+the capacity change. This is why "resharding strategy," not just
+"partitioning scheme," is a distinct, explicit design question in a Staff
+interview — consistent hashing addresses the *how much data moves*
+question, but the operational sequencing (dual-write during migration,
+cutover coordination, verifying the new partition owns a fully consistent
+copy before removing the old one) is a separate and equally important
+design discussion.
+
+## Tradeoffs
+
+| Decision | Gains | Costs |
+|---|---|---|
+| Range partitioning | Efficient range scans, simple to reason about | Prone to hot spots if key access isn't uniform |
+| Hash partitioning | Even load distribution regardless of key access pattern | No efficient range scans |
+| Naive `hash mod N` | Simplest to implement | Reshuffles nearly the entire dataset when N changes |
+| Consistent hashing (+ virtual nodes) | Bounded (~1/N) data movement on resharding, smooth load distribution | More complex to implement and reason about than naive modulo |
+| Local secondary indexes | Cheap writes | Expensive, fan-out reads with tail-latency exposure |
+| Global secondary indexes | Cheap, targeted reads | More complex writes, often async and eventually consistent |
+
+## When you would NOT reach for partitioning
+
+Partitioning adds real complexity: cross-partition queries become harder
+or impossible without fan-out, transactions spanning multiple partitions
+lose the simplicity of a single-node transaction (this is exactly why
+distributed transaction patterns like the saga pattern exist — covered in
+the messaging chapters), and operational surface area (rebalancing,
+hot-spot monitoring, index lag) grows substantially. If your dataset and
+write throughput comfortably fit on a single well-provisioned node with
+room to grow, partitioning is solving a problem you don't have yet, at a
+cost you didn't need to pay yet. The right trigger for partitioning is a
+concrete, measured constraint — data no longer fits on one node, or write
+throughput has hit a ceiling a single leader can't clear — not a default
+architectural posture adopted preemptively.
+
+## Common Interview Questions
+
+- What's the difference between range and hash partitioning, and what does
+  each cost you?
+- Why does naive `hash(key) mod N` partitioning make resharding expensive,
+  and how does consistent hashing fix it?
+- What are virtual nodes, and what problem do they solve on top of basic
+  consistent hashing?
+- How would you handle a single extremely hot key in a hash-partitioned
+  system, given that hashing alone can't fix single-key hot spots?
+- What's the difference between local and global secondary indexes across
+  partitions, and what does each cost on reads vs. writes?
+
+## Staff-level Follow-ups
+
+- "You need to add 3 nodes to an 8-node hash-partitioned cluster with
+  naive `mod N` partitioning. Walk me through why this is a bad idea
+  operationally, and what you'd do instead."
+- "A specific product's inventory counter is hit by a disproportionate
+  fraction of write traffic during a flash sale, even though your key
+  hashing is uniform. Why doesn't consistent hashing help here, and what
+  would you actually do?"
+- "You're adding a 'search by email' feature to a system partitioned by
+  user ID. Walk me through the tradeoff between a local and a global
+  secondary index for this specific case."
+- "Describe your resharding runbook: how do you move a set of keys from
+  one partition to another live, without any window of unavailability or
+  incorrect ownership."
+
+## Common Mistakes
+
+- Using naive `hash(key) mod N` partitioning in a design where the node
+  count is expected to change, without recognizing the resharding cost.
+- Assuming hash partitioning alone solves all hot-spot problems, ignoring
+  single-key access skew.
+- Choosing range partitioning for a workload with non-uniform key access
+  without acknowledging the hot-spot risk.
+- Treating secondary index design as an afterthought rather than an
+  explicit read/write tradeoff decision.
+- Proposing partitioning before establishing that a single, well-scaled
+  node genuinely can't handle the workload.
+
+## Red Flags
+
+- Cannot explain why changing N in `hash(key) mod N` reshuffles nearly the
+  whole dataset.
+- Unfamiliar with consistent hashing or virtual nodes when discussing
+  resharding.
+- Cannot describe at least one concrete mitigation for a single hot key
+  beyond "the hashing distributes load evenly."
+- Cannot articulate the tradeoff between local and global secondary
+  indexes across partitions.
+
+## Key Takeaways
+
+- Partitioning splits a dataset across nodes to scale writes and total data
+  size, complementing (not replacing) replication, which copies the same
+  data for durability and read scaling.
+- Range partitioning preserves efficient range scans but risks hot spots
+  from non-uniform key access; hash partitioning distributes load evenly
+  but loses range-scan efficiency.
+- Naive `hash(key) mod N` partitioning makes resharding catastrophically
+  expensive because changing N reshuffles nearly every key's assignment;
+  consistent hashing bounds data movement to roughly 1/N per node added or
+  removed.
+- Virtual nodes smooth out load imbalance and rebalancing cost on top of
+  basic consistent hashing by giving each physical node many scattered
+  positions on the ring.
+- Hashing solves distributional hot spots but not single-key hot spots —
+  those require caching, key-splitting, or explicit application-level
+  handling.
+- Local secondary indexes make writes cheap and reads expensive
+  (scatter-gather with tail-latency exposure); global secondary indexes
+  invert that tradeoff, usually at the cost of index staleness.

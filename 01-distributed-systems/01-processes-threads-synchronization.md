@@ -1,0 +1,560 @@
+# Processes, Threads, and Synchronization
+
+## Motivation
+
+Every distributed system is, at its lowest level, a collection of processes
+communicating over an unreliable network. Before you can reason about what
+happens when a network partition splits a cluster, you need to be precise
+about what happens when two threads inside a single process touch the same
+memory at the same time — because the failure modes of distributed systems
+are, in a very real sense, the failure modes of concurrent systems with the
+constant of shared memory removed and the constant of "the network can lose,
+delay, or duplicate anything" added.
+
+Staff-level interviewers care about this chapter not because they expect you
+to hand-write a spinlock, but because your mental model of concurrency
+determines whether you reach for the right primitive later, under pressure,
+when a production incident is actively losing money. An engineer who
+understands *why* a mutex exists, not just how to call `lock()`, is the
+engineer who can look at a Kafka consumer group rebalance and immediately
+see that it's the same starvation problem they saw in a thread pool five
+years earlier, wearing a different hat.
+
+This chapter builds the vocabulary — process, thread, race condition,
+critical section, mutex, semaphore, deadlock, livelock, starvation — that
+every later chapter assumes you already have.
+
+## Intuition
+
+Think of a commercial kitchen. A **process** is a kitchen: it has its own
+counter space, its own set of knives, its own fridge — nothing in one
+kitchen is directly visible or reachable from another kitchen. If the
+lasagna kitchen wants the tomato sauce recipe from the pasta kitchen, someone
+has to physically carry a written copy across — there's no way to "just look
+at" the other kitchen's counter.
+
+A **thread** is a cook working inside that kitchen. Multiple cooks can work
+in the same kitchen at the same time, and because they share the same
+counter, the same fridge, the same knives, they can hand things to each
+other instantly — no carrying required. But that speed comes at a cost:
+if two cooks reach into the fridge for the last egg at the same time, without
+coordinating, you get a collision. That collision — two independent threads
+of control touching the same shared resource without an agreed protocol — is
+the entire reason synchronization primitives exist.
+
+This analogy also explains the fundamental *distributed systems* problem
+that this chapter sets up: multiple kitchens (processes across machines)
+cannot share a fridge. Every "shared" resource across a network is not
+actually shared — it's a copy, a message, or a lock request that has to
+travel, and travel takes time and can fail. Everything from two-phase commit
+to Raft is downstream of that one fact.
+
+## Deep explanation
+
+### Processes
+
+A process is the operating system's unit of resource ownership: it owns a
+virtual address space, file descriptors, and at least one thread of
+execution. The OS kernel maintains a process control block (PCB) per
+process — memory map, open file table, signal handlers, scheduling state
+(running, ready, blocked), and CPU register snapshot when not running.
+
+Two processes cannot read or write each other's memory directly. If process
+A wants to give data to process B, it has to go through the kernel via an
+explicit inter-process communication (IPC) mechanism:
+
+- **Pipes** — a unidirectional byte stream, typically parent-to-child.
+- **Unix domain sockets** — bidirectional, can pass file descriptors between
+  processes on the same host.
+- **Shared memory segments** — the OS maps the same physical page into both
+  processes' virtual address spaces. This is the *one* exception to "no
+  shared memory across processes," and it is opt-in and explicit
+  (`shmget`/`mmap` with `MAP_SHARED`, for example) — it does not come for
+  free the way it does between threads.
+- **Message queues / sockets over loopback or the network** — the general
+  case, and the one that generalizes to distributed systems.
+
+This isolation is a deliberate safety boundary: a bug in one process cannot
+corrupt another process's memory. That's why a browser puts each tab in its
+own process — a renderer crash in one tab shouldn't corrupt another tab's
+state.
+
+### Threads
+
+A thread is a schedulable sequence of instructions that shares its parent
+process's address space, open file descriptors, and most other process-level
+resources, but has its own program counter, register set, and stack. Because
+threads within a process share memory, communication between them is just...
+touching the same variable. No serialization, no kernel round-trip, no
+copying. This is why threads are so much faster to communicate across than
+processes — and exactly as much more dangerous, because now every write to
+shared state is a place a bug can hide.
+
+The OS scheduler doesn't generally know or care whether a given thread
+belongs to the same process as another — it schedules threads (or in Linux's
+case, "tasks," since Linux doesn't distinguish processes and threads at the
+kernel scheduling level — a thread is just a task that shares a memory
+descriptor with other tasks) onto CPU cores according to a scheduling policy
+(commonly variants of Completely Fair Scheduler on Linux). At any instant on
+a machine with fewer cores than runnable threads, the scheduler is
+time-slicing: giving each thread a small quantum of CPU time before
+preempting it and running another. This preemption can happen *at any
+instruction boundary the scheduler chooses* — which is the root cause of
+race conditions: you cannot assume that a sequence of operations you wrote
+consecutively in source code will execute back-to-back without another
+thread interleaving in between.
+
+### Race conditions
+
+A race condition occurs when the correctness of a computation depends on the
+relative timing of concurrent operations on shared state, and that timing
+is not otherwise constrained.
+
+Consider a naive counter increment shared by two threads:
+
+```
+counter = counter + 1
+```
+
+This single line of source code is not atomic. It compiles to (roughly):
+
+```
+LOAD  counter -> register
+ADD   register, 1
+STORE register -> counter
+```
+
+If two threads execute this concurrently, the scheduler can interleave them
+as:
+
+```mermaid
+sequenceDiagram
+    participant T1 as Thread 1
+    participant Mem as counter (memory)
+    participant T2 as Thread 2
+
+    T1->>Mem: LOAD counter (0)
+    T2->>Mem: LOAD counter (0)
+    T1->>T1: ADD 1 -> 1
+    T2->>T2: ADD 1 -> 1
+    T1->>Mem: STORE 1
+    T2->>Mem: STORE 1
+    Note over Mem: Final value is 1, not 2.<br/>One increment was lost.
+```
+
+Both threads believed they were incrementing from a fresh read, and one
+increment is silently lost. This is called a **lost update**, and it is the
+single most common concurrency bug in production systems — usually hiding
+behind an innocuous-looking `count += 1`, `balance -= amount`, or
+"read-modify-write" pattern against a cache or database row without an
+atomic operation or lock.
+
+The region of code where this hazard exists — where a thread reads and
+later writes shared state, such that another thread's interleaved access
+would produce a wrong result — is called the **critical section**. The
+entire discipline of synchronization primitives exists to make critical
+sections behave as if they executed atomically, i.e., as if no other thread
+could observe or interfere with the intermediate states.
+
+### Why "just don't share state" doesn't fully work
+
+The obvious fix — give each thread its own copy of the counter and sum at
+the end — works for this toy example, but production systems have
+irreducibly shared state: a connection pool with a fixed number of
+connections, a cache with a fixed capacity, an in-memory index that all
+request-handling threads need to query and occasionally update, a database
+row representing an account balance. You cannot partition away shared
+mutable state in general; you can only control access to it.
+
+### Mutexes
+
+A **mutex** (mutual exclusion lock) is a primitive that guarantees at most
+one thread can hold it at a time. A thread calls `lock()` before entering a
+critical section and `unlock()` after leaving it. If another thread calls
+`lock()` while the mutex is held, it blocks (is descheduled and placed in a
+wait queue) until the holder calls `unlock()`.
+
+```java
+private final Object lock = new Object();
+private int counter = 0;
+
+void increment() {
+    synchronized (lock) {
+        counter = counter + 1;
+    }
+}
+```
+
+Fixing the interleaving from before:
+
+```mermaid
+sequenceDiagram
+    participant T1 as Thread 1
+    participant M as Mutex
+    participant T2 as Thread 2
+
+    T1->>M: lock() - acquired
+    T2->>M: lock() - blocks (already held)
+    T1->>T1: counter = counter + 1
+    T1->>M: unlock()
+    M->>T2: lock() - acquired
+    T2->>T2: counter = counter + 1
+    T2->>M: unlock()
+    Note over T1,T2: Final value is 2. No lost update.
+```
+
+Under the hood, a mutex is not "a boolean that you check." A naive
+`while (locked) {}` spin-check-and-set is itself a race condition (the check
+and the set are two separate operations, and two threads can both see
+`locked == false` before either sets it). Real mutex implementations use a
+hardware-provided **atomic compare-and-swap (CAS)** instruction — a single,
+indivisible instruction that reads a memory location, compares it to an
+expected value, and conditionally writes a new value, guaranteed by the CPU
+to be uninterruptible by any other core. Everything above CAS — mutexes,
+semaphores, condition variables — is built out of it.
+
+Go's standard library, for comparison:
+
+```go
+type Counter struct {
+    mu    sync.Mutex
+    value int
+}
+
+func (c *Counter) Increment() {
+    c.mu.Lock()
+    defer c.mu.Unlock()
+    c.value++
+}
+```
+
+### Semaphores
+
+A mutex allows exactly one holder. A **semaphore** generalizes this to *N*
+concurrent holders — useful when a resource can tolerate limited but not
+unlimited concurrent access, such as a connection pool with 10 connections
+or a rate limiter allowing 5 concurrent in-flight requests to a downstream
+dependency.
+
+A semaphore maintains an internal counter initialized to *N*. `acquire()`
+atomically decrements the counter and blocks the caller if the result would
+be negative; `release()` atomically increments it and wakes a waiting
+thread if any are blocked.
+
+```python
+import threading
+
+# Allow at most 3 concurrent calls to a downstream dependency.
+db_semaphore = threading.Semaphore(3)
+
+def query_downstream():
+    with db_semaphore:
+        return call_external_database()
+```
+
+A mutex is a semaphore with *N=1* — this is why some languages (POSIX
+threads, for instance) implement mutexes as a special case of semaphores,
+though production mutex implementations are usually optimized separately
+because the *N=1* case allows for cheaper fast paths (a single compare-and-
+swap on the uncontended path, with no need to track a count).
+
+### Condition variables
+
+A mutex alone can express "only one thread here at a time," but not "wait
+until some condition becomes true, then proceed." Consider a bounded queue:
+a consumer thread wants to block when the queue is empty, and wake up when a
+producer adds an item.
+
+A naive spin loop —
+
+```python
+while queue.is_empty():
+    pass  # burn CPU checking repeatedly
+```
+
+— wastes CPU and, worse, can hold the lock protecting the queue while
+spinning, starving the very producer it's waiting on. A **condition
+variable** solves this: it lets a thread atomically release a mutex and
+block, to be woken only when another thread signals the condition variable
+after changing the state the waiter cares about.
+
+```python
+import threading
+
+class BoundedQueue:
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.items = []
+        self.lock = threading.Lock()
+        self.not_empty = threading.Condition(self.lock)
+        self.not_full = threading.Condition(self.lock)
+
+    def put(self, item):
+        with self.not_full:
+            while len(self.items) >= self.capacity:
+                self.not_full.wait()
+            self.items.append(item)
+            self.not_empty.notify()
+
+    def get(self):
+        with self.not_empty:
+            while len(self.items) == 0:
+                self.not_empty.wait()
+            item = self.items.pop(0)
+            self.not_full.notify()
+            return item
+```
+
+Two details here matter for an interview-level understanding:
+
+1. `wait()` is called in a `while` loop, not an `if`. When a waiting thread
+   is woken, it re-acquires the lock and must re-check the condition,
+   because between the `notify()` and the waiter actually resuming, another
+   thread may have run and changed the state again (this is called a
+   **spurious wakeup** guard, though the more common real-world cause isn't
+   a spurious wakeup from the OS — it's simply that multiple waiters were
+   notified and only one item is available).
+2. `wait()` atomically releases the lock and blocks, and atomically
+   re-acquires the lock before returning. If those two steps weren't atomic
+   with respect to each other, a producer could add an item and call
+   `notify()` in the gap between the consumer releasing the lock and
+   actually starting to block — and the notification would be lost forever
+   (the **lost wakeup** problem).
+
+### Deadlock, livelock, and starvation
+
+These three failure modes recur, in different clothing, at every layer up
+to distributed consensus, so it's worth being precise about the difference.
+
+**Deadlock**: a cycle of threads each holding a resource the next one in the
+cycle is waiting for, with no thread able to proceed.
+
+```mermaid
+flowchart LR
+    T1[Thread 1] -- holds --> A[Lock A]
+    T1 -- waits for --> B[Lock B]
+    T2[Thread 2] -- holds --> B
+    T2 -- waits for --> A
+```
+
+The classic cause: two threads acquire two locks in opposite order.
+
+```python
+# Thread 1                       # Thread 2
+with lock_a:                     with lock_b:
+    with lock_b:                     with lock_a:
+        ...                               ...
+```
+
+The standard prevention technique is **lock ordering**: establish a global
+total order over all locks (e.g., by memory address, or by a fixed
+application-level ranking) and require every thread to acquire locks in that
+order. If both threads always acquire `lock_a` before `lock_b`, the cyclic
+wait can never form. This exact idea reappears in distributed systems as
+deadlock avoidance in distributed transaction managers, and as the reason
+two-phase locking protocols in databases need a fixed lock acquisition
+order or a wait-die/wound-wait scheme to avoid cross-transaction deadlocks.
+
+**Livelock**: threads are not blocked — they are actively executing — but no
+thread makes forward progress, because they keep reacting to each other in a
+way that undoes progress. The canonical example is two threads that each
+detect a potential deadlock and both back off and retry, but do so in a
+synchronized way that causes them to collide again on the retry, forever.
+This is a big reason naive retry-on-conflict schemes need **randomized
+backoff**: without jitter, synchronized retries can keep re-colliding
+indefinitely (a phenomenon most engineers first meet as Ethernet's original
+CSMA/CD backoff design, and meet again as the "thundering herd" problem when
+a cache expires and every request handler retries the origin at the same
+instant).
+
+**Starvation**: the system as a whole is making progress, but one specific
+thread never gets scheduled or never wins a lock, indefinitely — often
+because a naive lock implementation favors newly-arriving threads over ones
+that have been waiting longest (an unfair lock), or because a
+higher-priority thread perpetually preempts a lower-priority one (priority
+inversion, the same bug class that caused the Mars Pathfinder's
+watchdog resets in 1997: a low-priority task held a mutex needed by a
+high-priority task, and medium-priority tasks kept preempting the
+low-priority one, so the high-priority task starved). Fair locks (FIFO wait
+queues) and priority inheritance protocols are the respective fixes.
+
+### Staff Engineer perspective: why this matters beyond a single process
+
+Every one of these three failure modes has a direct distributed analogue,
+and interviewers will probe whether you see the connection:
+
+- **Distributed deadlock**: two services each hold a resource (a database
+  row lock, a distributed lock in Redis/ZooKeeper) that the other needs,
+  and each is waiting on a network call to the other before releasing it.
+  Distributed deadlock detection is strictly harder than single-process
+  deadlock detection because there's no shared memory to inspect a global
+  wait-for graph from — you need either a centralized coordinator building
+  that graph from reported edges, or a timeout-based heuristic (which trades
+  precision for the ability to detect deadlock without global state).
+- **Distributed livelock**: two nodes each detect a conflicting write
+  (e.g., optimistic concurrency control version mismatch) and both retry
+  immediately, colliding again. This is why distributed retry logic almost
+  universally requires exponential backoff with jitter — the same fix as
+  the single-process case, just applied across a network instead of across
+  threads.
+- **Distributed starvation**: a rebalancing Kafka consumer group can starve
+  a specific consumer of partitions if rebalances happen faster than that
+  consumer can catch up; a poorly tuned rate limiter can systematically
+  starve one tenant in a multi-tenant system if it doesn't provide fairness
+  guarantees per tenant.
+
+The single most important structural fact to internalize before the next
+chapter: **within a process, shared memory + atomic CPU instructions gives
+you tools (CAS, mutexes) that let you build "the operation either fully
+happened or fully didn't" guarantees cheaply.** Across a network, you cannot
+get an atomic compare-and-swap between two machines for free — a message can
+be delayed, lost, duplicated, or reordered, and the receiving machine can
+crash between receiving a message and acting on it. Every distributed
+systems technique in the chapters that follow (consensus, quorums, vector
+clocks, idempotency keys) exists because the network destroys the
+assumptions that made single-process synchronization tractable.
+
+```mermaid
+flowchart TD
+    subgraph Single Process
+        A1[Shared memory] --> A2[Atomic CAS instruction]
+        A2 --> A3[Mutex / semaphore]
+        A3 --> A4["Critical section behaves as if atomic"]
+    end
+    subgraph Distributed System
+        B1["No shared memory -<br/>only message passing"] --> B2["Network can delay,<br/>drop, duplicate, reorder"]
+        B2 --> B3["No free atomic CAS<br/>across machines"]
+        B3 --> B4["Need consensus, quorums,<br/>idempotency, vector clocks"]
+    end
+    A4 -.->|"the guarantee that must be<br/>rebuilt without shared memory"| B4
+```
+
+### Tradeoffs
+
+| Primitive | Guarantees | Cost | When to prefer |
+|---|---|---|---|
+| Mutex | Exclusive access, one holder | Blocking; contention serializes all callers | Short, simple critical sections protecting a single invariant |
+| Semaphore | Up to N concurrent holders | Slightly more bookkeeping than a mutex | Bounding concurrency against a resource with capacity N (connection pool, downstream rate limit) |
+| Condition variable | Wait-for-state-change without busy polling | Requires careful use of `while`, not `if`, around the wait | Producer/consumer patterns, bounded queues |
+| Lock-free / CAS-based structures | No blocking; progress guaranteed for at least one thread | Much harder to reason about and get correct (ABA problem, memory reclamation) | Extremely hot paths where lock contention is a measured bottleneck — not the default choice |
+| Immutable / copy-on-write data | No locking needed for readers | Memory and copy overhead on writes | Read-heavy shared state with infrequent updates (e.g., configuration snapshots) |
+
+Reach for the least powerful primitive that solves the problem. Staff
+engineers are expected to push back on premature use of lock-free data
+structures — they are a targeted optimization for a measured hot path, not
+a default engineering posture, because their correctness bugs (the **ABA
+problem**, where a value changes from A to B and back to A between a CAS's
+read and write, fooling the CAS into thinking nothing changed) are far
+harder to detect in code review or in production than a slow but correct
+mutex.
+
+## When you would NOT reach for these primitives directly
+
+In most modern backend engineering, you will not hand-roll mutexes and
+condition variables around business logic — you'll use higher-level
+constructs (a database transaction, a language-level actor model like
+Erlang/Akka, an `async`/`await` single-threaded event loop like Node.js or
+Python's `asyncio`, or a managed concurrent data structure like Java's
+`ConcurrentHashMap`). Knowing when *not* to write raw locking code is itself
+a Staff-level signal: hand-rolled synchronization is a common source of
+subtle production bugs, and an experienced engineer defaults to
+well-tested, higher-level abstractions and only drops to raw primitives
+when a profiler has shown a specific bottleneck that justifies the
+complexity.
+
+What would fail at scale if you get this wrong: lock contention that is
+invisible at low request volume becomes a hard ceiling on throughput at high
+volume — a global mutex protecting an in-memory cache that was fine at 100
+requests/second becomes the dominant latency contributor at 100,000
+requests/second, because every request now serializes behind that one lock
+regardless of how many CPU cores are available. This is precisely the kind
+of problem a Staff Engineer is expected to diagnose from a latency
+percentile graph (a flat p50 with an exploding p99 as concurrency increases
+is a textbook lock-contention signature) before it becomes an incident.
+
+## Common Interview Questions
+
+- Explain the difference between a process and a thread, including what is
+  and isn't shared between them.
+- Walk through how a race condition on a shared counter can lose updates,
+  and show two different ways to fix it.
+- What is the difference between a mutex and a semaphore? When would you
+  use a semaphore with N > 1?
+- Why must a condition variable's `wait()` be called inside a `while` loop
+  rather than an `if` statement?
+- Explain deadlock, livelock, and starvation, and give a real-world example
+  of each that you've encountered.
+- How would you detect a deadlock in a running system? How does this get
+  harder in a distributed system versus a single process?
+- What is priority inversion, and how do priority inheritance protocols fix
+  it?
+
+## Staff-level Follow-ups
+
+- "You've described how a mutex works inside one process. Now this counter
+  needs to be shared across 5 machines behind a load balancer. What
+  changes, and why can't you just put a mutex in shared memory?"
+- "Your on-call engineer pages you: p50 latency is normal but p99 latency
+  has climbed from 50ms to 4 seconds over the last hour under steady
+  traffic. Walk me through how you'd figure out if this is lock contention,
+  and what you'd do about it without a deploy."
+- "A teammate proposes replacing a mutex-protected hot path with a
+  lock-free CAS-based structure to cut tail latency. What questions do you
+  ask before agreeing to this change?"
+- "Two services each acquire a distributed lock in Redis, and each is
+  waiting on an RPC to the other. How is this the same problem as a
+  two-thread deadlock, and how is it different in what you can do about
+  it?"
+
+## Common Mistakes
+
+- Treating `x += 1` (or any read-modify-write) as atomic without checking
+  whether the language/runtime actually guarantees that (it usually
+  doesn't, even for primitive types, unless you're using an explicit atomic
+  type).
+- Using `if` instead of `while` around a condition variable's `wait()`,
+  producing bugs that only appear under specific interleavings and are
+  notoriously hard to reproduce.
+- Acquiring multiple locks in inconsistent order across different code
+  paths, creating a latent deadlock that won't surface until a specific
+  timing coincidence in production.
+- Reaching for lock-free data structures or hand-rolled spinlocks as a
+  default rather than a targeted, profiler-justified optimization.
+- Assuming a fix that works for a single-process race condition (e.g.,
+  "just add a mutex") translates directly to the distributed version of the
+  same problem without accounting for network failure modes.
+
+## Red Flags
+
+- Cannot explain why `counter++` is unsafe across threads without being
+  prompted.
+- Reaches immediately for "lock-free" or "just use atomics everywhere"
+  without discussing correctness risk or measured need.
+- Cannot distinguish deadlock from livelock from starvation, or can't give
+  an example of each.
+- Does not connect single-process concurrency bugs to their distributed
+  systems analogues when explicitly asked to draw the parallel.
+- Proposes hand-rolled synchronization primitives over well-tested language
+  or library-provided ones without justification.
+
+## Key Takeaways
+
+- A process is an isolated unit of memory ownership; a thread is a
+  schedulable unit of execution that shares memory with its sibling
+  threads. Shared memory is what makes intra-process concurrency both fast
+  and dangerous.
+- Race conditions arise because seemingly atomic source-level statements
+  are not atomic at the instruction level, and the scheduler can interleave
+  threads at any instruction boundary.
+- Mutexes, semaphores, and condition variables are all built on top of a
+  hardware-guaranteed atomic instruction (commonly compare-and-swap); they
+  differ in the concurrency policy they enforce, not in their fundamental
+  mechanism.
+- Deadlock, livelock, and starvation are distinct failure modes with
+  distinct causes and distinct fixes (lock ordering, jittered backoff, and
+  fair scheduling / priority inheritance, respectively) — and all three
+  reappear, in a harder form, once you cross a network boundary.
+- The core reason distributed systems need an entirely new toolkit
+  (consensus, quorums, vector clocks, idempotency) is that the network
+  removes the one thing that made single-process synchronization tractable:
+  a shared, hardware-guaranteed atomic instruction.
