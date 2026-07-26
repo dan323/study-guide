@@ -29,57 +29,81 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
   machines, Lamport clocks, vector clocks, hybrid logical clocks
 - ✅ `10-failure-detection-availability.md` — Heartbeats, phi-accrual
   failure detectors, SWIM, availability math
+- ✅ `11-java-concurrency-in-practice.md` — Java Memory Model, volatile,
+  synchronized vs. ReentrantLock, java.util.concurrent, ThreadLocal, and
+  concrete JVM deadlock diagnosis
 
 **Section 01 — Distributed Systems is complete.**
 
 ## 02 — Messaging
 
-- ⬜ Queues vs pub/sub vs log-structured brokers
-- ⬜ Kafka internals (partitions, offsets, consumer groups, replication)
-- ⬜ RabbitMQ vs Kafka vs SQS
-- ⬜ Delivery semantics: at-most-once, at-least-once, exactly-once
-- ⬜ Ordering guarantees and partition keys
-- ⬜ Dead letter queues, retry queues, poison messages
-- ⬜ Idempotency, outbox pattern, inbox pattern
-- ⬜ Saga pattern, CQRS, event sourcing
+- ✅ `01-queues-pubsub-brokers.md` — Queues vs pub/sub vs log-structured
+  brokers; Kafka, RabbitMQ, SQS positioned against each other; topics,
+  producers, consumers
+- ✅ `02-kafka-internals.md` — Partitions, offsets, consumer groups,
+  replication, ISR, controller election
+- ✅ `03-delivery-semantics-ordering.md` — At-most-once, at-least-once,
+  exactly-once; ordering guarantees and partition keys; idempotency
+- ✅ `04-dead-letter-retry-poison.md` — Dead letter queues, retry queues,
+  poison messages, backoff strategies for consumers
+- ✅ `05-outbox-inbox-saga.md` — The dual-write problem, transactional
+  outbox, inbox pattern, saga pattern (choreography vs. orchestration)
+- ✅ `06-cqrs-event-sourcing.md` — CQRS, event sourcing, and how they
+  combine with the outbox/saga patterns
+
+**Section 02 — Messaging is complete.**
 
 ## 03 — Databases
 
-- ⬜ ACID vs BASE
-- ⬜ MVCC and isolation levels
-- ⬜ Optimistic vs pessimistic locking
-- ⬜ Indexing internals (B-tree, LSM tree)
-- ⬜ Replication and partitioning strategies
-- ⬜ PostgreSQL deep dive
-- ⬜ Redis deep dive
-- ⬜ Elasticsearch deep dive
-- ⬜ MongoDB deep dive
-- ⬜ Cassandra deep dive
-- ⬜ ClickHouse deep dive
+- ✅ `01-acid-base.md` — ACID vs BASE, transactions, why the tradeoff exists
+- ✅ `02-mvcc-isolation-levels.md` — MVCC and SQL isolation levels, anomalies
+- ✅ `03-locking-optimistic-pessimistic.md` — Optimistic vs pessimistic
+  locking, deadlock handling in databases
+- ✅ `04-indexing-btree-lsm.md` — Indexing internals: B-tree vs LSM tree
+- ✅ `05-replication-partitioning-db.md` — Replication and partitioning
+  strategies, applied concretely to real database engines
+- ✅ `06-postgresql-deep-dive.md` — PostgreSQL deep dive
+- ✅ `07-redis-deep-dive.md` — Redis deep dive
+- ✅ `08-elasticsearch-deep-dive.md` — Elasticsearch deep dive
+- ✅ `09-mongodb-deep-dive.md` — MongoDB deep dive
+- ✅ `10-cassandra-deep-dive.md` — Cassandra deep dive
+- ✅ `11-clickhouse-deep-dive.md` — ClickHouse deep dive
+
+**Section 03 — Databases is complete.**
 
 ## 04 — Networking
 
-- ⬜ TCP vs UDP, congestion control
-- ⬜ TLS handshake and mTLS
-- ⬜ HTTP/1.1 vs HTTP/2 vs HTTP/3
-- ⬜ gRPC vs REST
-- ⬜ DNS resolution and failure modes
-- ⬜ CDNs
-- ⬜ Load balancers and reverse proxies (L4 vs L7)
-- ⬜ Connection pooling and keep-alive
+- ✅ `01-tcp-udp-congestion-control.md` — TCP vs UDP, congestion control
+- ✅ `02-tls-mtls.md` — TLS handshake and mTLS
+- ✅ `03-http-versions.md` — HTTP/1.1 vs HTTP/2 vs HTTP/3
+- ✅ `04-grpc-vs-rest.md` — gRPC vs REST
+- ✅ `05-dns.md` — DNS resolution and failure modes
+- ✅ `06-cdn.md` — CDNs
+- ✅ `07-load-balancers-reverse-proxies.md` — Load balancers and reverse
+  proxies (L4 vs L7)
+- ✅ `08-connection-pooling-keepalive.md` — Connection pooling and
+  keep-alive
+
+**Section 04 — Networking is complete.**
 
 ## 05 — System Design
 
-- ⬜ Interview methodology (how to run the 45 minutes)
-- ⬜ Capacity estimation
-- ⬜ API design
-- ⬜ Caching strategies (cache-aside, write-through, write-back)
-- ⬜ Bloom filters
-- ⬜ Rate limiting algorithms
-- ⬜ Circuit breakers, bulkheads, retries, backoff
-- ⬜ Feature flags
-- ⬜ Deployment strategies (blue-green, canary, rolling)
-- ⬜ Autoscaling and cost optimization
+- ✅ `01-interview-methodology.md` — How to run the 45 minutes
+- ✅ `02-capacity-estimation.md` — Back-of-envelope capacity estimation
+- ✅ `03-api-design.md` — API design (REST resource modeling, pagination,
+  versioning, idempotency at the API boundary)
+- ✅ `04-caching-strategies.md` — Cache-aside, write-through, write-back,
+  cache invalidation
+- ✅ `05-bloom-filters.md` — Bloom filters
+- ✅ `06-rate-limiting.md` — Rate limiting algorithms
+- ✅ `07-circuit-breakers-bulkheads-retries.md` — Circuit breakers,
+  bulkheads, retries, backoff
+- ✅ `08-feature-flags.md` — Feature flags
+- ✅ `09-deployment-strategies.md` — Blue-green, canary, rolling deployments
+- ✅ `10-autoscaling-cost-optimization.md` — Autoscaling and cost
+  optimization
+
+**Section 05 — System Design is complete.**
 
 ## 06 — Cloud
 

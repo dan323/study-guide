@@ -158,3 +158,232 @@ be sparse until more of `01-distributed-systems/` exists.
   objective (internal target), and agreement (external, often contractual
   commitment, typically looser than the SLO). See
   `01-distributed-systems/10-failure-detection-availability.md`.
+- **Competing consumers** — a pattern where multiple consumers pull from
+  the same queue, each message delivered to exactly one of them. See
+  `02-messaging/01-queues-pubsub-brokers.md`.
+- **Log-structured broker** — a messaging model (Kafka) where the broker
+  retains a durable, append-only, replayable log per partition, and
+  consumers pull from whatever offset they choose rather than having
+  messages pushed and removed. See `02-messaging/01-queues-pubsub-brokers.md`.
+- **Consumer group** — a set of consumers that exclusively divide up a
+  topic's partitions; different consumer groups reading the same topic are
+  fully independent. See `02-messaging/02-kafka-internals.md`.
+- **In-sync replica set (ISR)** — the set of a Kafka partition's replicas
+  currently caught up enough to be eligible to become leader without data
+  loss; `acks=all` only guarantees durability across the current ISR. See
+  `02-messaging/02-kafka-internals.md`.
+- **At-most-once / at-least-once / exactly-once** — delivery semantics;
+  no mechanism can guarantee true exactly-once across an unreliable
+  network — real "exactly-once" systems provide at-least-once delivery
+  plus idempotent processing. See
+  `02-messaging/03-delivery-semantics-ordering.md`.
+- **Idempotency key** — a unique identifier attached to a logical
+  operation (shared across retries of that same operation) letting a
+  receiver detect and no-op on duplicates. See
+  `02-messaging/03-delivery-semantics-ordering.md`.
+- **Poison message** — a message that will never be processed
+  successfully regardless of how many times it's retried, as opposed to a
+  transient failure. See `02-messaging/04-dead-letter-retry-poison.md`.
+- **Dead letter queue (DLQ)** — where messages go after exceeding a retry
+  limit or failing unprocessably, unblocking the main pipeline while
+  preserving the message for investigation. See
+  `02-messaging/04-dead-letter-retry-poison.md`.
+- **Dual-write problem** — the impossibility of atomically writing to a
+  database and publishing a message to a separate broker as two
+  independent operations. See `02-messaging/05-outbox-inbox-saga.md`.
+- **Transactional outbox pattern** — writing an event to an outbox table
+  in the same local database transaction as a business state change, with
+  a separate relay reliably publishing it afterward. See
+  `02-messaging/05-outbox-inbox-saga.md`.
+- **Inbox pattern** — a consumer-side transactional table recording
+  processed event IDs to detect and ignore duplicate deliveries before
+  business logic executes twice. See `02-messaging/05-outbox-inbox-saga.md`.
+- **Saga pattern** — coordinating a business operation across multiple
+  independently-owned services via a sequence of local transactions and
+  compensating transactions on failure, instead of a distributed
+  transaction. See `02-messaging/05-outbox-inbox-saga.md`.
+- **Compensating transaction** — a deliberately designed, business-
+  meaningful operation that undoes the effect of an already-completed saga
+  step; not an automatic rollback. See `02-messaging/05-outbox-inbox-saga.md`.
+- **CQRS (Command Query Responsibility Segregation)** — separating the
+  write model (validates and applies commands) from one or more read
+  models (optimized per query), synchronized via events and therefore
+  eventually consistent. See `02-messaging/06-cqrs-event-sourcing.md`.
+- **Event sourcing** — storing the sequence of state-changing events as
+  the source of truth and deriving current state by folding over them,
+  rather than storing current state directly. See
+  `02-messaging/06-cqrs-event-sourcing.md`.
+- **Snapshotting (event sourcing)** — periodically persisting a
+  precomputed, regenerable fold result so state reconstruction only
+  replays events since the last snapshot. See
+  `02-messaging/06-cqrs-event-sourcing.md`.
+- **Write-ahead log (WAL)** — a durable, sequential log of intended
+  changes written before they're applied, underlying atomicity,
+  durability, and physical replication. See `03-databases/01-acid-base.md`.
+- **ACID** — atomicity, consistency, isolation, durability; ACID's
+  "consistency" (constraint satisfaction on one instance) is distinct from
+  CAP's "consistency" (cross-replica recency agreement). See
+  `03-databases/01-acid-base.md`.
+- **BASE** — basically available, soft state, eventually consistent; the
+  availability-favoring counterpart to ACID, sitting at the opposite end
+  of the PACELC spectrum, not a competing standard. See
+  `03-databases/01-acid-base.md`.
+- **MVCC (multi-version concurrency control)** — storing multiple
+  versions of a row so readers see a consistent snapshot without blocking
+  writers, and vice versa; requires garbage collection (e.g., PostgreSQL's
+  VACUUM) of old versions. See `03-databases/02-mvcc-isolation-levels.md`.
+- **Write skew** — an isolation anomaly where two transactions each read
+  overlapping data and write disjoint data such that neither write
+  individually conflicts, but their combination violates an invariant;
+  only prevented at Serializable isolation. See
+  `03-databases/02-mvcc-isolation-levels.md`.
+- **Serializable Snapshot Isolation (SSI)** — achieves full serializability
+  under MVCC by detecting dangerous read/write dependency cycles among
+  concurrent transactions and aborting one side, requiring
+  application-level retry. See `03-databases/02-mvcc-isolation-levels.md`.
+- **Pessimistic locking** — acquiring a lock before reading/modifying
+  data, preventing conflicts up front at the cost of blocking and
+  deadlock risk. See `03-databases/03-locking-optimistic-pessimistic.md`.
+- **Optimistic locking** — proceeding without locking and checking a
+  version marker at commit time, rejecting and retrying on conflict; best
+  under low contention. See `03-databases/03-locking-optimistic-pessimistic.md`.
+- **B-tree** — a balanced, in-place-sorted index structure giving
+  predictable reads and range scans at the cost of random-I/O writes and
+  page splits. See `03-databases/04-indexing-btree-lsm.md`.
+- **LSM tree (log-structured merge-tree)** — an index/storage structure
+  buffering writes in memory and flushing sorted, immutable SSTables via
+  sequential I/O, trading read amplification (mitigated by bloom filters
+  and compaction) for write throughput. See
+  `03-databases/04-indexing-btree-lsm.md`.
+- **Bloom filter** — a compact probabilistic structure that can definitely
+  rule out (never definitely confirm) a key's presence, used to skip
+  unnecessary SSTable reads. See `03-databases/04-indexing-btree-lsm.md`.
+- **Physical vs. logical replication** — physical replication ships the
+  WAL byte-for-byte for an exact same-version copy; logical replication
+  decodes row-level changes for selective, cross-version, or non-database
+  consumers (CDC). See `03-databases/05-replication-partitioning-db.md`.
+- **Inverted index** — an index mapping terms to the documents containing
+  them, the structural basis of full-text search engines like
+  Elasticsearch. See `03-databases/08-elasticsearch-deep-dive.md`.
+- **BM25** — the relevance-scoring algorithm balancing term frequency,
+  inverse document frequency, and field-length normalization used to rank
+  (not just filter) search results. See
+  `03-databases/08-elasticsearch-deep-dive.md`.
+- **Wide partition** — a Cassandra partition whose row count grows
+  unboundedly under one partition key, concentrating load and degrading
+  performance on its replica nodes. See `03-databases/10-cassandra-deep-dive.md`.
+- **Merkle tree** — a tree of hashes letting two replicas efficiently
+  identify which specific data ranges differ, without comparing full
+  datasets; used in anti-entropy repair. See
+  `03-databases/10-cassandra-deep-dive.md`.
+- **Column-oriented storage** — storing each column's values contiguously
+  rather than each row, dramatically reducing I/O and improving
+  compression for aggregate queries touching few columns across many
+  rows. See `03-databases/11-clickhouse-deep-dive.md`.
+- **Vectorized query execution** — processing data in large batches
+  rather than row-by-row, amortizing per-operation overhead; complements
+  columnar storage. See `03-databases/11-clickhouse-deep-dive.md`.
+- **Head-of-line blocking** — a structural consequence of TCP's in-order
+  delivery guarantee: a single lost segment blocks delivery of every
+  later segment already received, even if unrelated. See
+  `04-networking/01-tcp-udp-congestion-control.md`.
+- **Congestion window (cwnd)** — the amount of unacknowledged data a TCP
+  sender may have in flight, grown via slow start and congestion
+  avoidance, cut sharply on detected loss. See
+  `04-networking/01-tcp-udp-congestion-control.md`.
+- **BBR** — a congestion control algorithm that models actual bottleneck
+  bandwidth and RTT directly rather than treating all packet loss as a
+  congestion signal. See `04-networking/01-tcp-udp-congestion-control.md`.
+- **Perfect forward secrecy** — a property of ephemeral key exchange
+  ensuring a future compromise of a server's long-term key cannot
+  decrypt previously captured encrypted sessions. See
+  `04-networking/02-tls-mtls.md`.
+- **mTLS (mutual TLS)** — extends TLS so the client also presents a
+  certificate, giving the server cryptographic proof of client identity
+  at the transport layer; standard for service-to-service auth. See
+  `04-networking/02-tls-mtls.md`.
+- **QUIC** — the transport protocol underlying HTTP/3, built on UDP,
+  applying reliability and ordering per-stream rather than per-connection
+  to eliminate transport-layer head-of-line blocking; also enables
+  connection migration. See `04-networking/03-http-versions.md`.
+- **Stream multiplexing (HTTP/2)** — interleaving multiple independent
+  request/response streams over one TCP connection, solving
+  application-layer head-of-line blocking (but not transport-layer). See
+  `04-networking/03-http-versions.md`.
+- **gRPC** — a schema-first RPC framework built on HTTP/2 using compact
+  binary protobuf serialization and generated, compile-time-checked
+  client/server code; best for internal service-to-service traffic. See
+  `04-networking/04-grpc-vs-rest.md`.
+- **TTL (DNS/cache)** — how long a resolver or cache may serve a value
+  before re-fetching it from the source; a direct freshness-vs-efficiency
+  tradeoff, requiring advance lowering before a planned migration. See
+  `04-networking/05-dns.md`.
+- **Cache-busting via versioned URLs** — giving updated content a new URL
+  (version/hash-based) rather than invalidating a cached object in place,
+  sidestepping invalidation propagation timing. See `04-networking/06-cdn.md`.
+- **L4 vs. L7 load balancing** — L4 routes on IP/port alone (fast,
+  protocol-agnostic); L7 terminates the connection and routes on parsed
+  application content (URL, headers), at higher per-request cost. See
+  `04-networking/07-load-balancers-reverse-proxies.md`.
+- **Connection pool exhaustion** — every pooled connection is checked out;
+  distinguishable as genuine capacity shortfall (fixed by resizing) versus
+  a connection leak (only delayed by resizing). See
+  `04-networking/08-connection-pooling-keepalive.md`.
+- **Half-open connection** — a kept-alive/pooled connection that has
+  silently died (crash, dropped NAT state) while the holder still
+  believes it's healthy; a concrete recurrence of the "dead or slow"
+  undecidability problem. See `04-networking/08-connection-pooling-keepalive.md`.
+- **Happens-before (Java Memory Model)** — the JMM's relation defining
+  which writes are guaranteed visible, and in what order, to other
+  threads; the real, complete guarantee behind `synchronized` and
+  `volatile`. See `01-distributed-systems/11-java-concurrency-in-practice.md`.
+- **`volatile` (Java)** — guarantees visibility and ordering for reads/
+  writes of a single field, but never atomicity for compound operations
+  like `x++`. See `01-distributed-systems/11-java-concurrency-in-practice.md`.
+- **`ReentrantLock` (Java)** — an explicit lock offering `tryLock`,
+  timeouts, interruptibility, and fairness beyond `synchronized`, at the
+  cost of requiring manual, `finally`-guaranteed unlocking. See
+  `01-distributed-systems/11-java-concurrency-in-practice.md`.
+- **`ThreadLocal` (Java)** — gives each thread its own copy of a
+  variable, sidestepping synchronization for per-thread state; must be
+  explicitly cleared in pooled-thread executors to avoid leaking state
+  across unrelated tasks. See `01-distributed-systems/11-java-concurrency-in-practice.md`.
+- **Cursor-based (keyset) pagination** — paginating by encoding the last-
+  seen item's sort key rather than an offset, avoiding expensive row-skip
+  costs and inconsistency under concurrent writes. See
+  `05-system-design/03-api-design.md`.
+- **Idempotency key (API)** — a client-generated key, reused across
+  retries of the same logical operation, letting a server detect and
+  no-op on duplicate mutating requests. See `05-system-design/03-api-design.md`.
+- **Cache-aside / write-through / write-back** — three cache-consistency
+  strategies: cache-aside populates reactively on miss (safest default);
+  write-through updates cache and store together (strong consistency,
+  higher write latency); write-back acknowledges from the cache and
+  flushes to the store asynchronously (lowest latency, real data-loss
+  risk). See `05-system-design/04-caching-strategies.md`.
+- **Thundering herd** — many concurrent requests missing a just-expired
+  cache key simultaneously, all hitting the backing store at once. See
+  `05-system-design/04-caching-strategies.md`.
+- **Token bucket** — a rate-limiting algorithm with independent burst
+  (bucket capacity) and sustained-rate (refill rate) parameters; the
+  common default for API rate limiting. See `05-system-design/06-rate-limiting.md`.
+- **Circuit breaker** — wraps calls to a dependency and fails fast once
+  its failure rate crosses a threshold (closed/open/half-open states),
+  protecting both caller and callee from cascading failure. See
+  `05-system-design/07-circuit-breakers-bulkheads-retries.md`.
+- **Bulkhead** — isolating resources (thread/connection pools) per
+  dependency so one dependency's failure can only exhaust its own
+  allocated capacity, not resources shared by unrelated work. See
+  `05-system-design/07-circuit-breakers-bulkheads-retries.md`.
+- **Deploy vs. release** — the core distinction feature flags formalize:
+  shipping code (deploy) is independent of exposing its functionality to
+  users (release), enabling instant, deploy-free rollback. See
+  `05-system-design/08-feature-flags.md`.
+- **Canary deployment** — routing a small, gradually increasing fraction
+  of traffic to a new version first, bounding blast radius during the
+  riskiest early phase, before full rollout. See
+  `05-system-design/09-deployment-strategies.md`.
+- **Blue-green deployment** — maintaining two full environments and
+  switching traffic between them instantly, providing the fastest
+  possible rollback at the cost of temporarily doubled infrastructure.
+  See `05-system-design/09-deployment-strategies.md`.
