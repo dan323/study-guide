@@ -67,6 +67,9 @@ the same key, either one of them rejects the write (or the read) to
 preserve consistency, or both accept it and the system is no longer
 consistent.
 
+<a id="fig-cap-partition-choice"></a>
+**Diagram: during a partition, a system must choose CP or AP**
+
 ```mermaid
 flowchart TD
     P["Network partition occurs"] --> Choice{"System must choose"}
@@ -128,6 +131,9 @@ chapter 2's latency floor). A system can instead return as soon as *one*
 node (the one the client talked to) has the write, propagating to other
 replicas asynchronously — lower latency, but a read hitting a different
 replica milliseconds later might return stale data.
+
+<a id="fig-pacelc-latency-consistency"></a>
+**Diagram: PACELC's normal-operation tradeoff between latency and consistency**
 
 ```mermaid
 flowchart TD

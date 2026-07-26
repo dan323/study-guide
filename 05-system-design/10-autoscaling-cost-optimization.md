@@ -59,6 +59,9 @@ sudden load spike — there is an unavoidable window between "load
 increased" and "new capacity is actually serving traffic," during which
 existing capacity must absorb the full spike alone.
 
+<a id="fig-reactive-scaling-lag"></a>
+**Diagram: reactive autoscaling pipeline from load increase to traffic routing**
+
 ```mermaid
 flowchart LR
     A["Load increases"] --> B["Metric crosses<br/>scale-up threshold"]

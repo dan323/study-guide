@@ -46,6 +46,9 @@ UPDATE` (acquiring an exclusive lock on the selected rows for the duration
 of the transaction) or `SELECT ... FOR SHARE` (a shared lock, allowing
 other readers but blocking writers).
 
+<a id="fig-pessimistic-lock-blocking"></a>
+**Diagram: a `SELECT ... FOR UPDATE` blocks a second transaction until the first commits**
+
 ```mermaid
 sequenceDiagram
     participant T1 as Transaction 1
@@ -77,6 +80,9 @@ reintroduces exactly the deadlock risk described in section 01 chapter
 Two transactions acquiring locks on the same two rows in opposite order
 produce a classic deadlock:
 
+<a id="fig-pessimistic-lock-deadlock-cycle"></a>
+**Diagram: two transactions acquiring row locks in opposite order deadlock**
+
 ```mermaid
 flowchart LR
     T1[Transaction 1] -- holds lock on --> RowA[Row A]
@@ -107,6 +113,9 @@ when originally read. If another transaction modified the row in the
 meantime (and therefore changed its version marker), the commit is
 rejected, and the application must handle the conflict — typically by
 retrying the entire operation against the now-current data.
+
+<a id="fig-optimistic-lock-version-conflict"></a>
+**Diagram: optimistic locking detects a version mismatch at commit time**
 
 ```mermaid
 sequenceDiagram

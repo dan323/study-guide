@@ -51,6 +51,9 @@ row into its `orders` table and (b) publish an `OrderPlaced` event to a
 message broker so downstream services (shipping, notifications, analytics)
 can react. The naive implementation does these as two separate operations:
 
+<a id="fig-naive-dual-write-crash-gap"></a>
+**Diagram: a crash between the DB commit and the publish leaves the event unpublished**
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -86,6 +89,9 @@ the *same local database transaction* that writes the business state
 change. Because both writes go to the same database in the same
 transaction, they are atomic by construction: either both the order row
 and the outbox row are committed, or neither is.
+
+<a id="fig-transactional-outbox-relay"></a>
+**Diagram: the outbox table commits atomically with business data, then a relay publishes it**
 
 ```mermaid
 sequenceDiagram
@@ -142,6 +148,9 @@ database transaction as whatever business-state change the event
 triggers, also insert a record into an **inbox table** keyed by the
 event's unique ID.
 
+<a id="fig-inbox-dedup-check"></a>
+**Diagram: the inbox table detects and skips a redelivered event within the same transaction**
+
 ```mermaid
 sequenceDiagram
     participant MQ as Message Broker
@@ -191,6 +200,9 @@ execute **compensating transactions** — explicit, business-logic-defined
 undo operations for each already-completed step — rather than relying on
 a database-level rollback, because there is no database-level mechanism
 that spans multiple independent services.
+
+<a id="fig-saga-payment-failure-compensation"></a>
+**Diagram: a saga's payment step fails, triggering a compensating transaction on inventory**
 
 ```mermaid
 sequenceDiagram

@@ -88,6 +88,9 @@ latency-sensitive gaming or live-streaming protocols (a stale position
 update is worse than a missing one; you want the *latest* state, not a
 guaranteed, ordered replay of every state that ever existed).
 
+<a id="fig-tcp-vs-udp-decision-tree"></a>
+**Diagram: decision tree for choosing TCP vs. UDP based on ordering and delivery needs**
+
 ```mermaid
 flowchart TD
     A["Choose transport protocol"] --> B{"Does this workload need<br/>guaranteed, in-order delivery<br/>of every byte?"}
@@ -132,6 +135,9 @@ cycle:
   congestion window (halving it, for many algorithms) — the assumption
   being that a lost packet most likely indicates a congested router
   somewhere along the path dropped it, and the sender should back off.
+
+<a id="fig-congestion-control-lifecycle"></a>
+**Diagram: TCP congestion window lifecycle across slow start, avoidance, and loss cutback**
 
 ```mermaid
 flowchart LR

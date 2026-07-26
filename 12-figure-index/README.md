@@ -51,110 +51,110 @@ Chapters that mark figures individually (currently [Processes, Threads, and Sync
 - [a lost wakeup, caused by a non-atomic release-then-listen](../01-distributed-systems/01-processes-threads-synchronization.md#fig-lost-wakeup-timeline) — *Processes, Threads, and Synchronization*
 - [`if` lets a second, stale waiter pop from an empty queue](../01-distributed-systems/01-processes-threads-synchronization.md#fig-while-vs-if-timeline) — *Processes, Threads, and Synchronization*
 - [a two-thread, two-lock cyclic wait](../01-distributed-systems/01-processes-threads-synchronization.md#fig-deadlock-cycle) — *Processes, Threads, and Synchronization*
-- [Staff Engineer perspective: why this matters beyond a single process](../01-distributed-systems/01-processes-threads-synchronization.md#staff-engineer-perspective-why-this-matters-beyond-a-single-process) — *Processes, Threads, and Synchronization*
+- [the guarantee CAS gives for free locally has to be rebuilt, at a cost, once the network is involved](../01-distributed-systems/01-processes-threads-synchronization.md#fig-single-process-vs-distributed) — *Processes, Threads, and Synchronization*
 - [where a single request's latency budget actually goes](../01-distributed-systems/02-networking-latency-bandwidth.md#fig-latency-budget-chain) — *Networking, Latency, and Bandwidth*
 - [hedged vs. tied requests](../01-distributed-systems/02-networking-latency-bandwidth.md#fig-hedged-vs-tied-requests) — *Networking, Latency, and Bandwidth*
 - [first-byte latency breakdown for a fresh WAN connection](../01-distributed-systems/02-networking-latency-bandwidth.md#fig-wan-request-sequence) — *Networking, Latency, and Bandwidth*
-- [The failure model hierarchy](../01-distributed-systems/03-failure-models.md#the-failure-model-hierarchy) — *Failure Models*
-- [Why you can't tell a slow node from a dead one](../01-distributed-systems/03-failure-models.md#why-you-cant-tell-a-slow-node-from-a-dead-one) — *Failure Models*
-- [Partial failure: the defining trait of distributed systems](../01-distributed-systems/03-failure-models.md#partial-failure-the-defining-trait-of-distributed-systems) — *Failure Models*
-- [Network partitions](../01-distributed-systems/03-failure-models.md#network-partitions) — *Failure Models*
-- [What CAP actually claims](../01-distributed-systems/04-cap-pacelc.md#what-cap-actually-claims) — *CAP Theorem and PACELC*
-- [PACELC: CAP's missing half](../01-distributed-systems/04-cap-pacelc.md#pacelc-caps-missing-half) — *CAP Theorem and PACELC*
-- [The spectrum, ordered from strongest to weakest](../01-distributed-systems/05-consistency-models.md#the-spectrum-ordered-from-strongest-to-weakest) — *Consistency Models*
-- [Linearizability](../01-distributed-systems/05-consistency-models.md#linearizability) — *Consistency Models*
-- [Causal consistency](../01-distributed-systems/05-consistency-models.md#causal-consistency) — *Consistency Models*
-- [Raft: designed to be understandable](../01-distributed-systems/06-consensus-raft-paxos.md#raft-designed-to-be-understandable) — *Consensus, Raft, and Paxos*
-- [Raft: designed to be understandable](../01-distributed-systems/06-consensus-raft-paxos.md#raft-designed-to-be-understandable) — *Consensus, Raft, and Paxos*
-- [Raft: designed to be understandable](../01-distributed-systems/06-consensus-raft-paxos.md#raft-designed-to-be-understandable) — *Consensus, Raft, and Paxos*
-- [Quorums, generalized](../01-distributed-systems/06-consensus-raft-paxos.md#quorums-generalized) — *Consensus, Raft, and Paxos*
-- [Single-leader replication](../01-distributed-systems/07-replication.md#single-leader-replication) — *Replication*
-- [Multi-leader replication](../01-distributed-systems/07-replication.md#multi-leader-replication) — *Replication*
-- [Leaderless replication](../01-distributed-systems/07-replication.md#leaderless-replication) — *Replication*
-- [Partitioning strategies](../01-distributed-systems/08-partitioning-sharding.md#partitioning-strategies) — *Partitioning and Sharding*
-- [Consistent hashing](../01-distributed-systems/08-partitioning-sharding.md#consistent-hashing) — *Partitioning and Sharding*
-- [Consistent hashing](../01-distributed-systems/08-partitioning-sharding.md#consistent-hashing) — *Partitioning and Sharding*
-- [Lamport clocks](../01-distributed-systems/09-logical-clocks-vector-clocks.md#lamport-clocks) — *Logical Clocks and Vector Clocks*
-- [Vector clocks](../01-distributed-systems/09-logical-clocks-vector-clocks.md#vector-clocks) — *Logical Clocks and Vector Clocks*
-- [Phi-accrual failure detection](../01-distributed-systems/10-failure-detection-availability.md#phi-accrual-failure-detection) — *Failure Detection and Availability*
-- [Gossip-based and scalable membership: SWIM](../01-distributed-systems/10-failure-detection-availability.md#gossip-based-and-scalable-membership-swim) — *Failure Detection and Availability*
+- [the failure model hierarchy, from crash-stop to Byzantine](../01-distributed-systems/03-failure-models.md#fig-failure-model-hierarchy) — *Failure Models*
+- [node A cannot distinguish a slow B from a dead B after a timeout](../01-distributed-systems/03-failure-models.md#fig-slow-vs-dead-node) — *Failure Models*
+- [five indistinguishable ways a client request can fail to complete](../01-distributed-systems/03-failure-models.md#fig-partial-failure-paths) — *Failure Models*
+- [a 2-node partition and a 1-node partition unable to reach each other](../01-distributed-systems/03-failure-models.md#fig-network-partition-two-groups) — *Failure Models*
+- [during a partition, a system must choose CP or AP](../01-distributed-systems/04-cap-pacelc.md#fig-cap-partition-choice) — *CAP Theorem and PACELC*
+- [PACELC's normal-operation tradeoff between latency and consistency](../01-distributed-systems/04-cap-pacelc.md#fig-pacelc-latency-consistency) — *CAP Theorem and PACELC*
+- [the consistency spectrum from linearizability to eventual consistency](../01-distributed-systems/05-consistency-models.md#fig-consistency-spectrum) — *Consistency Models*
+- [under linearizability, every reader sees the write immediately after its ack](../01-distributed-systems/05-consistency-models.md#fig-linearizability-read-after-ack) — *Consistency Models*
+- [causally related posts are ordered for all; unrelated post C is not](../01-distributed-systems/05-consistency-models.md#fig-causal-consistency-comment-thread) — *Consistency Models*
+- [Raft's three node states and the transitions between them](../01-distributed-systems/06-consensus-raft-paxos.md#fig-raft-node-states) — *Consensus, Raft, and Paxos*
+- [a 5-node Raft cluster electing a new leader after the term-4 leader crashes](../01-distributed-systems/06-consensus-raft-paxos.md#fig-raft-election-after-crash) — *Consensus, Raft, and Paxos*
+- [a client write replicated to followers and committed once a majority acks](../01-distributed-systems/06-consensus-raft-paxos.md#fig-raft-log-replication-commit) — *Consensus, Raft, and Paxos*
+- [read and write quorums of 3 out of 5 nodes guaranteed to overlap](../01-distributed-systems/06-consensus-raft-paxos.md#fig-quorum-read-write-overlap) — *Consensus, Raft, and Paxos*
+- [single-leader topology with writes through the leader, reads from followers](../01-distributed-systems/07-replication.md#fig-single-leader-topology) — *Replication*
+- [two regional leaders accepting local writes and replicating bidirectionally](../01-distributed-systems/07-replication.md#fig-multi-leader-topology) — *Replication*
+- [a leaderless write succeeding once W=2 of 3 nodes acknowledge](../01-distributed-systems/07-replication.md#fig-leaderless-quorum-write) — *Replication*
+- [range partitioning by key vs. hash partitioning by hash(key) mod 3](../01-distributed-systems/08-partitioning-sharding.md#fig-range-vs-hash-partitioning) — *Partitioning and Sharding*
+- [nodes placed on a consistent-hashing ring, keys owned by the next node clockwise](../01-distributed-systems/08-partitioning-sharding.md#fig-consistent-hashing-ring) — *Partitioning and Sharding*
+- [uneven arcs without virtual nodes vs. smoothed-out load with them](../01-distributed-systems/08-partitioning-sharding.md#fig-virtual-nodes-comparison) — *Partitioning and Sharding*
+- [two processes exchanging messages while incrementing Lamport counters](../01-distributed-systems/09-logical-clocks-vector-clocks.md#fig-lamport-clock-exchange) — *Logical Clocks and Vector Clocks*
+- [vector clocks showing P1 and P3's unrelated events as concurrent](../01-distributed-systems/09-logical-clocks-vector-clocks.md#fig-vector-clock-concurrent-detection) — *Logical Clocks and Vector Clocks*
+- [phi-accrual failure detection pipeline from heartbeat history to suspicion](../01-distributed-systems/10-failure-detection-availability.md#fig-phi-accrual-pipeline) — *Failure Detection and Availability*
+- [SWIM's indirect probe via helper nodes after a direct probe times out](../01-distributed-systems/10-failure-detection-availability.md#fig-swim-indirect-probe) — *Failure Detection and Availability*
 
 ### 02 - Messaging
 
-- [Queues: point-to-point, competing consumers](../02-messaging/01-queues-pubsub-brokers.md#queues-point-to-point-competing-consumers) — *Queues, Pub/Sub, and Log-Structured Brokers*
-- [Pub/sub: broadcast to independent subscribers](../02-messaging/01-queues-pubsub-brokers.md#pubsub-broadcast-to-independent-subscribers) — *Queues, Pub/Sub, and Log-Structured Brokers*
-- [Log-structured brokers: the durable, replayable middle ground](../02-messaging/01-queues-pubsub-brokers.md#log-structured-brokers-the-durable-replayable-middle-ground) — *Queues, Pub/Sub, and Log-Structured Brokers*
-- [Partitions: the unit of parallelism and ordering](../02-messaging/02-kafka-internals.md#partitions-the-unit-of-parallelism-and-ordering) — *Kafka Internals: Partitions, Offsets, Consumer Groups, Replication*
-- [Offsets: how consumers track position](../02-messaging/02-kafka-internals.md#offsets-how-consumers-track-position) — *Kafka Internals: Partitions, Offsets, Consumer Groups, Replication*
-- [Consumer groups and rebalancing](../02-messaging/02-kafka-internals.md#consumer-groups-and-rebalancing) — *Kafka Internals: Partitions, Offsets, Consumer Groups, Replication*
-- [At-most-once delivery](../02-messaging/03-delivery-semantics-ordering.md#at-most-once-delivery) — *Delivery Semantics, Ordering, and Idempotency*
-- [At-least-once delivery](../02-messaging/03-delivery-semantics-ordering.md#at-least-once-delivery) — *Delivery Semantics, Ordering, and Idempotency*
-- ["Exactly-once" — what it actually means](../02-messaging/03-delivery-semantics-ordering.md#exactly-once-what-it-actually-means) — *Delivery Semantics, Ordering, and Idempotency*
-- [Ordering guarantees and partition keys](../02-messaging/03-delivery-semantics-ordering.md#ordering-guarantees-and-partition-keys) — *Delivery Semantics, Ordering, and Idempotency*
-- [Why blocking retries are dangerous](../02-messaging/04-dead-letter-retry-poison.md#why-blocking-retries-are-dangerous) — *Dead Letter Queues, Retry Queues, and Poison Messages*
-- [Retry with backoff](../02-messaging/04-dead-letter-retry-poison.md#retry-with-backoff) — *Dead Letter Queues, Retry Queues, and Poison Messages*
-- [The dual-write problem](../02-messaging/05-outbox-inbox-saga.md#the-dual-write-problem) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
-- [The transactional outbox pattern](../02-messaging/05-outbox-inbox-saga.md#the-transactional-outbox-pattern) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
-- [The inbox pattern](../02-messaging/05-outbox-inbox-saga.md#the-inbox-pattern) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
-- [The saga pattern](../02-messaging/05-outbox-inbox-saga.md#the-saga-pattern) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
-- [CQRS: separating reads from writes, structurally](../02-messaging/06-cqrs-event-sourcing.md#cqrs-separating-reads-from-writes-structurally) — *CQRS and Event Sourcing*
-- [Event sourcing: the log as the source of truth](../02-messaging/06-cqrs-event-sourcing.md#event-sourcing-the-log-as-the-source-of-truth) — *CQRS and Event Sourcing*
-- [The cost: replay time and snapshots](../02-messaging/06-cqrs-event-sourcing.md#the-cost-replay-time-and-snapshots) — *CQRS and Event Sourcing*
+- [a queue delivers each message to exactly one of several competing consumers](../02-messaging/01-queues-pubsub-brokers.md#fig-competing-consumers-queue) — *Queues, Pub/Sub, and Log-Structured Brokers*
+- [pub/sub fans out one published message to every independent subscriber](../02-messaging/01-queues-pubsub-brokers.md#fig-pubsub-broadcast-fanout) — *Queues, Pub/Sub, and Log-Structured Brokers*
+- [independent consumers reading the same durable log at different offsets](../02-messaging/01-queues-pubsub-brokers.md#fig-log-broker-independent-offsets) — *Queues, Pub/Sub, and Log-Structured Brokers*
+- [a topic split into three independent, strictly-ordered partitions](../02-messaging/02-kafka-internals.md#fig-topic-partitions-layout) — *Kafka Internals: Partitions, Offsets, Consumer Groups, Replication*
+- [committing before vs. after processing yields message loss vs. redelivery](../02-messaging/02-kafka-internals.md#fig-commit-before-vs-after-process) — *Kafka Internals: Partitions, Offsets, Consumer Groups, Replication*
+- [two independent consumer groups assigned the same topic's partitions differently](../02-messaging/02-kafka-internals.md#fig-consumer-group-partition-assignment) — *Kafka Internals: Partitions, Offsets, Consumer Groups, Replication*
+- [at-most-once delivery — no retry, so a lost message is gone forever](../02-messaging/03-delivery-semantics-ordering.md#fig-at-most-once-delivery) — *Delivery Semantics, Ordering, and Idempotency*
+- [at-least-once delivery — a lost ack triggers a retry and duplicate processing](../02-messaging/03-delivery-semantics-ordering.md#fig-at-least-once-duplicate-delivery) — *Delivery Semantics, Ordering, and Idempotency*
+- [true exactly-once delivery is impossible; the achievable equivalent is at-least-once plus idempotency](../02-messaging/03-delivery-semantics-ordering.md#fig-exactly-once-reframed) — *Delivery Semantics, Ordering, and Idempotency*
+- [keying by order ID preserves order; keying by random UUID scatters an order's events](../02-messaging/03-delivery-semantics-ordering.md#fig-partition-key-order-vs-uuid) — *Delivery Semantics, Ordering, and Idempotency*
+- [an in-place retry loop on message 2 blocks every later message behind it](../02-messaging/04-dead-letter-retry-poison.md#fig-head-of-line-blocking-retry) — *Dead Letter Queues, Retry Queues, and Poison Messages*
+- [escalating retry topics with increasing delay, ending in the dead letter queue](../02-messaging/04-dead-letter-retry-poison.md#fig-retry-topic-chain-to-dlq) — *Dead Letter Queues, Retry Queues, and Poison Messages*
+- [a crash between the DB commit and the publish leaves the event unpublished](../02-messaging/05-outbox-inbox-saga.md#fig-naive-dual-write-crash-gap) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
+- [the outbox table commits atomically with business data, then a relay publishes it](../02-messaging/05-outbox-inbox-saga.md#fig-transactional-outbox-relay) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
+- [the inbox table detects and skips a redelivered event within the same transaction](../02-messaging/05-outbox-inbox-saga.md#fig-inbox-dedup-check) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
+- [a saga's payment step fails, triggering a compensating transaction on inventory](../02-messaging/05-outbox-inbox-saga.md#fig-saga-payment-failure-compensation) — *The Outbox Pattern, Inbox Pattern, and Saga Pattern*
+- [one write model feeding two independently-shaped, event-synchronized read models](../02-messaging/06-cqrs-event-sourcing.md#fig-cqrs-write-read-model-split) — *CQRS and Event Sourcing*
+- [an order's current state derived by folding over its full event history](../02-messaging/06-cqrs-event-sourcing.md#fig-event-sourcing-fold-to-state) — *CQRS and Event Sourcing*
+- [reconstructing state from a snapshot plus only the events since it](../02-messaging/06-cqrs-event-sourcing.md#fig-snapshot-plus-replay) — *CQRS and Event Sourcing*
 
 ### 03 - Databases
 
-- [The anomalies isolation levels are defined against](../03-databases/02-mvcc-isolation-levels.md#the-anomalies-isolation-levels-are-defined-against) — *MVCC and Isolation Levels*
-- [MVCC: how strong isolation avoids blocking readers](../03-databases/02-mvcc-isolation-levels.md#mvcc-how-strong-isolation-avoids-blocking-readers) — *MVCC and Isolation Levels*
-- [Pessimistic locking](../03-databases/03-locking-optimistic-pessimistic.md#pessimistic-locking) — *Optimistic vs. Pessimistic Locking*
-- [Pessimistic locking](../03-databases/03-locking-optimistic-pessimistic.md#pessimistic-locking) — *Optimistic vs. Pessimistic Locking*
-- [Optimistic locking](../03-databases/03-locking-optimistic-pessimistic.md#optimistic-locking) — *Optimistic vs. Pessimistic Locking*
-- [B-trees: optimized for balanced reads and writes, in place](../03-databases/04-indexing-btree-lsm.md#b-trees-optimized-for-balanced-reads-and-writes-in-place) — *Indexing Internals: B-Trees vs. LSM Trees*
-- [LSM trees: optimized for high write throughput via sequential I/O](../03-databases/04-indexing-btree-lsm.md#lsm-trees-optimized-for-high-write-throughput-via-sequential-io) — *Indexing Internals: B-Trees vs. LSM Trees*
-- [The cost: read amplification and compaction](../03-databases/04-indexing-btree-lsm.md#the-cost-read-amplification-and-compaction) — *Indexing Internals: B-Trees vs. LSM Trees*
-- [Physical (streaming) vs. logical replication](../03-databases/05-replication-partitioning-db.md#physical-streaming-vs-logical-replication) — *Replication and Partitioning Strategies in Real Databases*
-- [Partitioning and replication together in a NoSQL system](../03-databases/05-replication-partitioning-db.md#partitioning-and-replication-together-in-a-nosql-system) — *Replication and Partitioning Strategies in Real Databases*
-- [The inverted index](../03-databases/08-elasticsearch-deep-dive.md#the-inverted-index) — *Elasticsearch Deep Dive*
-- [The ring, partitioning, and replication as one mechanism](../03-databases/10-cassandra-deep-dive.md#the-ring-partitioning-and-replication-as-one-mechanism) — *Cassandra Deep Dive*
-- [Read repair and hinted handoff: how eventual consistency actually converges](../03-databases/10-cassandra-deep-dive.md#read-repair-and-hinted-handoff-how-eventual-consistency-actually-converges) — *Cassandra Deep Dive*
-- [Row-oriented vs. column-oriented storage](../03-databases/11-clickhouse-deep-dive.md#row-oriented-vs-column-oriented-storage) — *ClickHouse Deep Dive*
-- [Why this is a poor fit for OLTP workloads](../03-databases/11-clickhouse-deep-dive.md#why-this-is-a-poor-fit-for-oltp-workloads) — *ClickHouse Deep Dive*
+- [write skew — two doctors each go off-call, leaving zero on call](../03-databases/02-mvcc-isolation-levels.md#fig-write-skew-doctor-example) — *MVCC and Isolation Levels*
+- [MVCC readers see different row versions based on their snapshot](../03-databases/02-mvcc-isolation-levels.md#fig-mvcc-row-versions-snapshot) — *MVCC and Isolation Levels*
+- [a `SELECT ... FOR UPDATE` blocks a second transaction until the first commits](../03-databases/03-locking-optimistic-pessimistic.md#fig-pessimistic-lock-blocking) — *Optimistic vs. Pessimistic Locking*
+- [two transactions acquiring row locks in opposite order deadlock](../03-databases/03-locking-optimistic-pessimistic.md#fig-pessimistic-lock-deadlock-cycle) — *Optimistic vs. Pessimistic Locking*
+- [optimistic locking detects a version mismatch at commit time](../03-databases/03-locking-optimistic-pessimistic.md#fig-optimistic-lock-version-conflict) — *Optimistic vs. Pessimistic Locking*
+- [a B-tree's balanced page structure with sorted, linked leaf pages](../03-databases/04-indexing-btree-lsm.md#fig-btree-structure) — *Indexing Internals: B-Trees vs. LSM Trees*
+- [an LSM tree's write path — WAL, memtable, SSTable flush, compaction](../03-databases/04-indexing-btree-lsm.md#fig-lsm-tree-write-path) — *Indexing Internals: B-Trees vs. LSM Trees*
+- [an LSM tree read checking the memtable then each SSTable with bloom filters](../03-databases/04-indexing-btree-lsm.md#fig-lsm-tree-read-path) — *Indexing Internals: B-Trees vs. LSM Trees*
+- [physical replication ships WAL bytes; logical replication decodes row-level changes](../03-databases/05-replication-partitioning-db.md#fig-physical-vs-logical-replication) — *Replication and Partitioning Strategies in Real Databases*
+- [a consistent-hash ring where a key's partition owner replicates to the next N nodes](../03-databases/05-replication-partitioning-db.md#fig-hash-ring-replication-factor) — *Replication and Partitioning Strategies in Real Databases*
+- [a forward index (document to terms) versus an inverted index (term to documents)](../03-databases/08-elasticsearch-deep-dive.md#fig-inverted-index-structure) — *Elasticsearch Deep Dive*
+- [Cassandra's ring — a key's replicas are the N nodes clockwise from its hash position](../03-databases/10-cassandra-deep-dive.md#fig-cassandra-ring-rf3) — *Cassandra Deep Dive*
+- [hinted handoff, read repair, and anti-entropy repair converging replica state](../03-databases/10-cassandra-deep-dive.md#fig-read-repair-hinted-handoff-anti-entropy) — *Cassandra Deep Dive*
+- [row-oriented storage interleaves columns; column-oriented storage keeps each contiguous](../03-databases/11-clickhouse-deep-dive.md#fig-row-vs-column-storage) — *ClickHouse Deep Dive*
+- [an OLTP database feeding ClickHouse via a CDC/event pipeline for analytics](../03-databases/11-clickhouse-deep-dive.md#fig-oltp-clickhouse-cdc-pipeline) — *ClickHouse Deep Dive*
 
 ### 04 - Networking
 
-- [UDP: unreliable, unordered, connectionless](../04-networking/01-tcp-udp-congestion-control.md#udp-unreliable-unordered-connectionless) — *TCP, UDP, and Congestion Control*
-- [Congestion control: sharing the network without collapsing it](../04-networking/01-tcp-udp-congestion-control.md#congestion-control-sharing-the-network-without-collapsing-it) — *TCP, UDP, and Congestion Control*
-- [The TLS handshake, mechanically](../04-networking/02-tls-mtls.md#the-tls-handshake-mechanically) — *TLS and mTLS*
-- [mTLS: mutual authentication](../04-networking/02-tls-mtls.md#mtls-mutual-authentication) — *TLS and mTLS*
-- [HTTP/2: multiplexing over one connection](../04-networking/03-http-versions.md#http2-multiplexing-over-one-connection) — *HTTP/1.1 vs. HTTP/2 vs. HTTP/3*
-- [HTTP/3: replacing TCP with QUIC](../04-networking/03-http-versions.md#http3-replacing-tcp-with-quic) — *HTTP/1.1 vs. HTTP/2 vs. HTTP/3*
-- [The real tradeoff: strict contracts vs. broad accessibility](../04-networking/04-grpc-vs-rest.md#the-real-tradeoff-strict-contracts-vs-broad-accessibility) — *gRPC vs. REST*
-- [The resolution hierarchy](../04-networking/05-dns.md#the-resolution-hierarchy) — *DNS Resolution and Failure Modes*
-- [Edge locations and points of presence](../04-networking/06-cdn.md#edge-locations-and-points-of-presence) — *Content Delivery Networks (CDNs)*
-- [L7 load balancing: routing on application content](../04-networking/07-load-balancers-reverse-proxies.md#l7-load-balancing-routing-on-application-content) — *Load Balancers and Reverse Proxies (L4 vs. L7)*
-- [Combining L4 and L7 in a real deployment](../04-networking/07-load-balancers-reverse-proxies.md#combining-l4-and-l7-in-a-real-deployment) — *Load Balancers and Reverse Proxies (L4 vs. L7)*
-- [Connection pooling: pre-established, reusable connections](../04-networking/08-connection-pooling-keepalive.md#connection-pooling-pre-established-reusable-connections) — *Connection Pooling and Keep-Alive*
-- [Connection pool exhaustion: a concrete, common production incident](../04-networking/08-connection-pooling-keepalive.md#connection-pool-exhaustion-a-concrete-common-production-incident) — *Connection Pooling and Keep-Alive*
+- [decision tree for choosing TCP vs. UDP based on ordering and delivery needs](../04-networking/01-tcp-udp-congestion-control.md#fig-tcp-vs-udp-decision-tree) — *TCP, UDP, and Congestion Control*
+- [TCP congestion window lifecycle across slow start, avoidance, and loss cutback](../04-networking/01-tcp-udp-congestion-control.md#fig-congestion-control-lifecycle) — *TCP, UDP, and Congestion Control*
+- [TLS 1.3 handshake completing key exchange and server authentication in one round trip](../04-networking/02-tls-mtls.md#fig-tls13-handshake) — *TLS and mTLS*
+- [mTLS handshake where both client and server present and verify certificates](../04-networking/02-tls-mtls.md#fig-mtls-handshake) — *TLS and mTLS*
+- [HTTP/1.1's parallel serial connections versus HTTP/2's single multiplexed connection](../04-networking/03-http-versions.md#fig-http1-vs-http2-multiplexing) — *HTTP/1.1 vs. HTTP/2 vs. HTTP/3*
+- [a lost TCP segment blocking all HTTP/2 streams versus QUIC isolating loss per stream](../04-networking/03-http-versions.md#fig-http2-vs-http3-hol-blocking) — *HTTP/1.1 vs. HTTP/2 vs. HTTP/3*
+- [REST at the public edge gateway fronting internal service-to-service gRPC calls](../04-networking/04-grpc-vs-rest.md#fig-rest-edge-grpc-internal) — *gRPC vs. REST*
+- [a client's DNS query walking from root to TLD to authoritative nameserver](../04-networking/05-dns.md#fig-dns-resolution-hierarchy) — *DNS Resolution and Failure Modes*
+- [origin server populating geographically distributed CDN edge locations](../04-networking/06-cdn.md#fig-cdn-edge-locations) — *Content Delivery Networks (CDNs)*
+- [an L7 load balancer routing requests by URL path and header content](../04-networking/07-load-balancers-reverse-proxies.md#fig-l7-content-based-routing) — *Load Balancers and Reverse Proxies (L4 vs. L7)*
+- [an L4 load balancer distributing connections across a pool of L7 load balancers](../04-networking/07-load-balancers-reverse-proxies.md#fig-l4-l7-layered-architecture) — *Load Balancers and Reverse Proxies (L4 vs. L7)*
+- [an application checking out and returning a pooled database connection](../04-networking/08-connection-pooling-keepalive.md#fig-connection-pool-checkout-flow) — *Connection Pooling and Keep-Alive*
+- [diagnosing pool exhaustion as a capacity shortfall versus a connection leak](../04-networking/08-connection-pooling-keepalive.md#fig-pool-exhaustion-diagnosis) — *Connection Pooling and Keep-Alive*
 
 ### 05 - System Design
 
-- [A structured time allocation](../05-system-design/01-interview-methodology.md#a-structured-time-allocation) — *System Design Interview Methodology*
-- [The estimation workflow](../05-system-design/02-capacity-estimation.md#the-estimation-workflow) — *Capacity Estimation*
-- [Cache-aside (lazy loading)](../05-system-design/04-caching-strategies.md#cache-aside-lazy-loading) — *Caching Strategies: Cache-Aside, Write-Through, Write-Back*
-- [Write-through](../05-system-design/04-caching-strategies.md#write-through) — *Caching Strategies: Cache-Aside, Write-Through, Write-Back*
-- [Write-back (write-behind)](../05-system-design/04-caching-strategies.md#write-back-write-behind) — *Caching Strategies: Cache-Aside, Write-Through, Write-Back*
-- [The structure and the two operations](../05-system-design/05-bloom-filters.md#the-structure-and-the-two-operations) — *Bloom Filters*
-- [A concrete example: cache penetration defense](../05-system-design/05-bloom-filters.md#a-concrete-example-cache-penetration-defense) — *Bloom Filters*
-- [Fixed window counter](../05-system-design/06-rate-limiting.md#fixed-window-counter) — *Rate Limiting Algorithms*
-- [Token bucket](../05-system-design/06-rate-limiting.md#token-bucket) — *Rate Limiting Algorithms*
-- [Circuit breakers](../05-system-design/07-circuit-breakers-bulkheads-retries.md#circuit-breakers) — *Circuit Breakers, Bulkheads, Retries, and Backoff*
-- [Bulkheads](../05-system-design/07-circuit-breakers-bulkheads-retries.md#bulkheads) — *Circuit Breakers, Bulkheads, Retries, and Backoff*
-- [Combining the patterns](../05-system-design/07-circuit-breakers-bulkheads-retries.md#combining-the-patterns) — *Circuit Breakers, Bulkheads, Retries, and Backoff*
-- [Decoupling deployment from release](../05-system-design/08-feature-flags.md#decoupling-deployment-from-release) — *Feature Flags*
-- [Rolling deployment](../05-system-design/09-deployment-strategies.md#rolling-deployment) — *Deployment Strategies: Blue-Green, Canary, Rolling*
-- [Blue-green deployment](../05-system-design/09-deployment-strategies.md#blue-green-deployment) — *Deployment Strategies: Blue-Green, Canary, Rolling*
-- [Canary deployment](../05-system-design/09-deployment-strategies.md#canary-deployment) — *Deployment Strategies: Blue-Green, Canary, Rolling*
-- [Reactive scaling and its inherent lag](../05-system-design/10-autoscaling-cost-optimization.md#reactive-scaling-and-its-inherent-lag) — *Autoscaling and Cost Optimization*
+- [five-phase time allocation for a 45-minute system design interview](../05-system-design/01-interview-methodology.md#fig-45min-interview-timeline) — *System Design Interview Methodology*
+- [derived-quantity workflow from user count to server/shard count](../05-system-design/02-capacity-estimation.md#fig-capacity-estimation-workflow) — *Capacity Estimation*
+- [cache-aside sequence for cache hit, miss, and write with invalidation](../05-system-design/04-caching-strategies.md#fig-cache-aside-sequence) — *Caching Strategies: Cache-Aside, Write-Through, Write-Back*
+- [write-through sequence with synchronous cache-and-DB update](../05-system-design/04-caching-strategies.md#fig-write-through-sequence) — *Caching Strategies: Cache-Aside, Write-Through, Write-Back*
+- [write-back sequence with async flush of dirty writes to the DB](../05-system-design/04-caching-strategies.md#fig-write-back-sequence) — *Caching Strategies: Cache-Aside, Write-Through, Write-Back*
+- [adding and checking elements against a bloom filter's bit array](../05-system-design/05-bloom-filters.md#fig-bloom-filter-bit-operations) — *Bloom Filters*
+- [bloom filter intercepting requests for nonexistent product IDs](../05-system-design/05-bloom-filters.md#fig-bloom-filter-cache-penetration) — *Bloom Filters*
+- [fixed window counter resetting at clock boundaries](../05-system-design/06-rate-limiting.md#fig-fixed-window-counter) — *Rate Limiting Algorithms*
+- [token bucket capacity, refill rate, and request consumption](../05-system-design/06-rate-limiting.md#fig-token-bucket-refill) — *Rate Limiting Algorithms*
+- [circuit breaker state transitions between closed, open, and half-open](../05-system-design/07-circuit-breakers-bulkheads-retries.md#fig-circuit-breaker-states) — *Circuit Breakers, Bulkheads, Retries, and Backoff*
+- [shared thread pool starvation versus isolated bulkheaded pools](../05-system-design/07-circuit-breakers-bulkheads-retries.md#fig-bulkhead-thread-pools) — *Circuit Breakers, Bulkheads, Retries, and Backoff*
+- [request flow through bulkhead, circuit breaker, and retry layers](../05-system-design/07-circuit-breakers-bulkheads-retries.md#fig-resilience-patterns-combined) — *Circuit Breakers, Bulkheads, Retries, and Backoff*
+- [traditional deploy-as-release versus decoupled flag-gated release](../05-system-design/08-feature-flags.md#fig-deploy-release-decoupling) — *Feature Flags*
+- [rolling deployment replacing instances one at a time](../05-system-design/09-deployment-strategies.md#fig-rolling-deployment-progression) — *Deployment Strategies: Blue-Green, Canary, Rolling*
+- [blue-green deployment with instant traffic cutover](../05-system-design/09-deployment-strategies.md#fig-blue-green-cutover) — *Deployment Strategies: Blue-Green, Canary, Rolling*
+- [canary deployment staged traffic increase with rollback path](../05-system-design/09-deployment-strategies.md#fig-canary-staged-rollout) — *Deployment Strategies: Blue-Green, Canary, Rolling*
+- [reactive autoscaling pipeline from load increase to traffic routing](../05-system-design/10-autoscaling-cost-optimization.md#fig-reactive-scaling-lag) — *Autoscaling and Cost Optimization*
 
 ### Root
 
-- [How to use this repository](../README.md#how-to-use-this-repository) — *Staff Engineering Interview Handbook*
+- [dependency order between the handbook's sections](../README.md#fig-handbook-section-dependencies) — *Staff Engineering Interview Handbook*

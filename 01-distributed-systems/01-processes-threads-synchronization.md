@@ -614,8 +614,7 @@ clocks, idempotency keys) exists because the network destroys the
 assumptions that made single-process synchronization tractable.
 
 <a id="fig-single-process-vs-distributed"></a>
-**Diagram: the guarantee CAS gives for free locally has to be rebuilt, at a
-cost, once the network is involved**
+**Diagram: the guarantee CAS gives for free locally has to be rebuilt, at a cost, once the network is involved**
 
 ```mermaid
 flowchart TD

@@ -68,6 +68,9 @@ anomalies they permit:
   off-call simultaneously — leaving zero doctors on call, even though each
   individual check appeared valid at the time it ran.
 
+<a id="fig-write-skew-doctor-example"></a>
+**Diagram: write skew — two doctors each go off-call, leaving zero on call**
+
 ```mermaid
 sequenceDiagram
     participant D1 as Doctor A's transaction
@@ -140,6 +143,9 @@ backward through that row's versions to find the most recent version that
 was committed as of its own snapshot, ignoring any version created by a
 transaction that hadn't committed yet at that point (or that committed
 after the reading transaction's snapshot was taken).
+
+<a id="fig-mvcc-row-versions-snapshot"></a>
+**Diagram: MVCC readers see different row versions based on their snapshot**
 
 ```mermaid
 flowchart TD

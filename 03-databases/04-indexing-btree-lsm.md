@@ -49,6 +49,9 @@ page holds sorted keys pointing to child pages, and leaf pages hold the
 actual data (or pointers to it), also kept in sorted order and typically
 linked together for efficient range scans.
 
+<a id="fig-btree-structure"></a>
+**Diagram: a B-tree's balanced page structure with sorted, linked leaf pages**
+
 ```mermaid
 flowchart TD
     Root["Root page<br/>[keys: 50, 100]"]
@@ -89,6 +92,9 @@ a skip list or balanced tree, kept in memory for fast insertion) and,
 simultaneously, appended to a **write-ahead log** on disk purely for crash
 recovery (directly reusing chapter 1's WAL mechanism, applied here to
 protect the memtable's contents rather than a whole transaction).
+
+<a id="fig-lsm-tree-write-path"></a>
+**Diagram: an LSM tree's write path — WAL, memtable, SSTable flush, compaction**
 
 ```mermaid
 flowchart TD
@@ -151,6 +157,9 @@ Two mechanisms mitigate this:
   concurrency) to avoid either unbounded read amplification (too little
   compaction) or compaction work starving foreground read/write traffic of
   I/O bandwidth (too much, too aggressive compaction).
+
+<a id="fig-lsm-tree-read-path"></a>
+**Diagram: an LSM tree read checking the memtable then each SSTable with bloom filters**
 
 ```mermaid
 flowchart LR

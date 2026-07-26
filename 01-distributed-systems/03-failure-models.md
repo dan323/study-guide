@@ -59,6 +59,9 @@ Distributed systems literature classifies failures by how "badly behaved"
 a faulty component is allowed to be. Each model is strictly more general
 (and harder to tolerate) than the one before it.
 
+<a id="fig-failure-model-hierarchy"></a>
+**Diagram: the failure model hierarchy, from crash-stop to Byzantine**
+
 ```mermaid
 flowchart TD
     A["Crash-stop<br/>(fail-stop)"] --> B["Crash-recovery"]
@@ -140,6 +143,9 @@ Here is the concrete version of the intuition above. Suppose node A sends
 a message to node B and waits for a reply. After some interval passes with
 no reply, A must decide: is B dead, or just slow?
 
+<a id="fig-slow-vs-dead-node"></a>
+**Diagram: node A cannot distinguish a slow B from a dead B after a timeout**
+
 ```mermaid
 sequenceDiagram
     participant A as Node A
@@ -171,6 +177,20 @@ tradeoff curve to sit, and that choice is a first-class architectural
 decision, not an implementation detail.
 
 ### The FLP impossibility result
+
+Before stating the result, one term needs a working definition, since the
+rest of this chapter — and a large fraction of the rest of this book —
+leans on it without pausing to re-explain it each time: **consensus** is
+the problem of getting a set of distributed processes to agree on a single
+value or decision, despite failures and message delays, such that every
+process that decides, decides *the same* value, and every correct process
+eventually decides *something*. Electing a single leader, agreeing on the
+next entry in a replicated log, and committing a distributed transaction
+are all specific instances of this one underlying problem. The mechanisms
+real systems use to actually solve it — Raft and Paxos — are the subject
+of chapter 6 of this section; what this chapter needs first is a negative
+result that constrains *any* possible solution, before you've seen what a
+solution even looks like.
 
 In 1985, Fischer, Lynch, and Paterson proved a result (widely known by
 their initials, "FLP") that formalizes exactly this problem: **in a
@@ -221,26 +241,46 @@ a cleverer algorithm.
 ### Failure detectors
 
 Since you can't perfectly distinguish "dead" from "slow," production
-systems use **failure detectors** — components that provide an imperfect,
-best-effort answer to "is this node alive?" Chandra and Toueg (1996)
-formalized failure detectors by two properties:
+systems don't try to answer that question with certainty. Instead, every
+node runs a local **failure detector**: a component that watches
+heartbeats or responses from every other node and maintains, for each one,
+a simple output that it updates over time — **suspected** ("I currently
+believe this node may be dead") or **not suspected** ("I currently believe
+it's alive"). That flag is all "wrongly suspected" refers to: a process
+that is, in fact, still alive and functioning correctly, but whose flag
+currently reads *suspected* anyway — a false alarm, mechanically no
+different from a smoke detector going off because of burnt toast rather
+than an actual fire.
 
-- **Completeness**: every crashed process is eventually suspected by every
-  correct process. (You don't miss real failures forever.)
-- **Accuracy**: a correct process is never (or rarely, or eventually never
-  again, depending on the specific class) wrongly suspected. (You don't
-  cry wolf.)
+Chandra and Toueg (1996) formalized what makes a failure detector *useful*
+as two properties, which any real implementation has to trade off against
+each other:
+
+- **Completeness**: every process that actually crashes eventually gets
+  permanently marked *suspected* by every correct process. (You don't miss
+  real failures forever — the smoke detector always eventually goes off
+  for an actual fire.)
+- **Accuracy**: a process that's still correct is never (or rarely, or —
+  for the weaker, more achievable classes — only for a bounded stretch of
+  time, or only finitely many times) marked *suspected*. (The smoke
+  detector doesn't keep going off for burnt toast forever.)
 
 No failure detector can give you perfect completeness *and* perfect
-accuracy in an asynchronous system — that would contradict FLP. Practical
-failure detectors instead aim for "eventually" versions: **eventual weak
-accuracy** (after some unknown point in time, at least one correct process
-is never again wrongly suspected) combined with strong completeness is
-enough to build consensus protocols on top of, and this is essentially
-what Chandra and Toueg showed with their ◇W ("diamond-W") failure detector
-— it's the weakest failure detector that still makes consensus solvable
-despite FLP, by smuggling back in just enough eventual timing assumption to
-escape the impossibility result.
+accuracy in an asynchronous system — building one that did would let you
+solve consensus in a way FLP already proved impossible. So every real
+failure detector picks a point on this completeness/accuracy tradeoff
+instead, which is exactly the timeout-tuning tradeoff from earlier in this
+chapter, now given a formal name. Chandra and Toueg's key result is that
+you don't actually need perfect accuracy to build working consensus on top
+of a failure detector — a weaker, achievable guarantee they called ◇W
+("eventually weak": informally, after some unknown point in time, false
+alarms stop happening for at least one correct process, permanently)
+combined with completeness already suffices. This is the theoretical
+justification for why real systems can get away with heuristic,
+occasionally-wrong failure detectors (heartbeat timeouts, phi-accrual
+scoring) and still build correct consensus on top of them — the failure
+detector doesn't need to be perfect, it only ever needs to eventually stop
+crying wolf about at least one process.
 
 In practice, this shows up as heartbeating (chapter 10 in this directory
 covers this in depth) with adaptive timeouts — rather than a single fixed
@@ -260,6 +300,9 @@ characteristic is **partial failure**: some nodes work, some don't, and —
 this is the important part — *the caller often cannot tell which is which*.
 A request can fail in every one of these ways, all indistinguishable from
 the client's point of view without additional protocol design:
+
+<a id="fig-partial-failure-paths"></a>
+**Diagram: five indistinguishable ways a client request can fail to complete**
 
 ```mermaid
 flowchart TD
@@ -293,6 +336,9 @@ things look almost identical to "the other side crashed" — except that
 unlike a crash, both halves are still very much alive, still accepting
 requests, and — if not designed against it — still willing to make
 decisions independently, which is exactly how split-brain happens.
+
+<a id="fig-network-partition-two-groups"></a>
+**Diagram: a 2-node partition and a 1-node partition unable to reach each other**
 
 ```mermaid
 flowchart LR

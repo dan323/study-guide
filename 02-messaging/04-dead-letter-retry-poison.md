@@ -49,6 +49,9 @@ rejecting writes), an aggressive immediate-retry loop adds more load to
 that already-struggling dependency, which is precisely the thundering-herd
 / synchronized-retry livelock pattern described in section 01 chapter 1.
 
+<a id="fig-head-of-line-blocking-retry"></a>
+**Diagram: an in-place retry loop on message 2 blocks every later message behind it**
+
 ```mermaid
 flowchart TD
     M1["Message 1: succeeds"] --> M2["Message 2: fails, retries<br/>immediately in a tight loop"]
@@ -86,6 +89,9 @@ architectural answers:
   many times it's been retried, so the system can distinguish "this is
   attempt 2 of 5" from "this has already failed 5 times and should be
   given up on."
+
+<a id="fig-retry-topic-chain-to-dlq"></a>
+**Diagram: escalating retry topics with increasing delay, ending in the dead letter queue**
 
 ```mermaid
 flowchart LR

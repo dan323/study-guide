@@ -77,6 +77,9 @@ actually succeeded server-side before the client gave up and retried).
 A circuit breaker wraps calls to a dependency and tracks their success/
 failure rate, moving between three states:
 
+<a id="fig-circuit-breaker-states"></a>
+**Diagram: circuit breaker state transitions between closed, open, and half-open**
+
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
@@ -128,6 +131,9 @@ requests that don't even depend on the struggling component — a single
 point of failure spreading blast radius across functionality that should
 have been entirely unaffected.
 
+<a id="fig-bulkhead-thread-pools"></a>
+**Diagram: shared thread pool starvation versus isolated bulkheaded pools**
+
 ```mermaid
 flowchart TD
     subgraph "Without bulkheads: one shared thread pool"
@@ -166,6 +172,9 @@ bulkheaded pool on doomed requests), with retries (using backoff and
 jitter, and only for idempotent operations and transient-looking
 failures) applied to individual attempts while the circuit remains
 closed.
+
+<a id="fig-resilience-patterns-combined"></a>
+**Diagram: request flow through bulkhead, circuit breaker, and retry layers**
 
 ```mermaid
 flowchart LR

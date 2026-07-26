@@ -67,6 +67,9 @@ to another — where establishing a fresh connection per request would mean
 paying handshake and slow-start costs on effectively every single
 incoming request the service handles.
 
+<a id="fig-connection-pool-checkout-flow"></a>
+**Diagram: an application checking out and returning a pooled database connection**
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -141,6 +144,9 @@ that require different fixes:
   incident recurred a few hours later instead of a few minutes later —
   what does that pattern tell you?" (A leak, not a capacity problem —
   the exhaustion is delayed, not fixed, by a bigger pool.)
+
+<a id="fig-pool-exhaustion-diagnosis"></a>
+**Diagram: diagnosing pool exhaustion as a capacity shortfall versus a connection leak**
 
 ```mermaid
 flowchart TD

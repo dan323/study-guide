@@ -41,6 +41,9 @@ element. Checking whether an element might be present computes the same
 $k$ hash values and checks whether *all* of those $k$ bits are currently
 set.
 
+<a id="fig-bloom-filter-bit-operations"></a>
+**Diagram: adding and checking elements against a bloom filter's bit array**
+
 ```mermaid
 flowchart TD
     subgraph "Adding 'apple' (hash1=2, hash2=5, hash3=9)"
@@ -127,6 +130,9 @@ one bit per position).
   locating the specific range of a difference.
 
 ### A concrete example: cache penetration defense
+
+<a id="fig-bloom-filter-cache-penetration"></a>
+**Diagram: bloom filter intercepting requests for nonexistent product IDs**
 
 ```mermaid
 sequenceDiagram

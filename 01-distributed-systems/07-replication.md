@@ -38,6 +38,9 @@ follower replicas, which apply the writes in the same order. Reads can be
 served from the leader (freshest) or from followers (cheaper, but
 potentially stale, per chapter 5's read-your-writes discussion).
 
+<a id="fig-single-leader-topology"></a>
+**Diagram: single-leader topology with writes through the leader, reads from followers**
+
 ```mermaid
 flowchart LR
     Client -->|writes| Leader
@@ -84,6 +87,9 @@ extra entries discarded) rather than trying to merge both.
 Multiple nodes each accept writes independently and replicate to each
 other — typically one leader per data center or region, so local writes
 avoid a cross-region round trip.
+
+<a id="fig-multi-leader-topology"></a>
+**Diagram: two regional leaders accepting local writes and replicating bidirectionally**
 
 ```mermaid
 flowchart LR
@@ -135,6 +141,9 @@ is provided by **quorums**: a write is considered successful once W
 replicas acknowledge it, and a read queries R replicas and uses the most
 recent version among their responses, with R + W > N guaranteeing overlap
 (exactly the quorum mathematics introduced in chapter 6).
+
+<a id="fig-leaderless-quorum-write"></a>
+**Diagram: a leaderless write succeeding once W=2 of 3 nodes acknowledge**
 
 ```mermaid
 sequenceDiagram

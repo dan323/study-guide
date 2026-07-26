@@ -34,6 +34,9 @@ person again.
 A DNS lookup for `www.example.com` proceeds through a hierarchy of
 authorities, each responsible for a narrower part of the name:
 
+<a id="fig-dns-resolution-hierarchy"></a>
+**Diagram: a client's DNS query walking from root to TLD to authoritative nameserver**
+
 ```mermaid
 sequenceDiagram
     participant C as Client (resolver)

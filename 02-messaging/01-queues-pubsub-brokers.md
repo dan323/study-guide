@@ -56,6 +56,9 @@ pattern, and it's the natural way to parallelize processing of a stream of
 independent units of work (send emails, resize images, process payments)
 across many worker processes.
 
+<a id="fig-competing-consumers-queue"></a>
+**Diagram: a queue delivers each message to exactly one of several competing consumers**
+
 ```mermaid
 flowchart LR
     P1[Producer] --> Q[Queue]
@@ -85,6 +88,9 @@ A publish/subscribe system (conceptually what SNS or a topic exchange in
 RabbitMQ provides) delivers each message to **every** subscriber
 independently — publishing an event doesn't remove it for other
 subscribers, and each subscriber tracks its own consumption independently.
+
+<a id="fig-pubsub-broadcast-fanout"></a>
+**Diagram: pub/sub fans out one published message to every independent subscriber**
 
 ```mermaid
 flowchart LR
@@ -121,6 +127,9 @@ for a configured period (or indefinitely) regardless of whether anyone has
 consumed it yet. Consumers don't get messages "pushed" and removed —
 consumers **pull** from the log at whatever position (offset) they choose,
 and the log doesn't change as a result of being read.
+
+<a id="fig-log-broker-independent-offsets"></a>
+**Diagram: independent consumers reading the same durable log at different offsets**
 
 ```mermaid
 flowchart TD

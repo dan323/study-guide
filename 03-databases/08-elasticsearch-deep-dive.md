@@ -36,6 +36,9 @@ typically, the positions within each document) where that term appears —
 inverted relative to the "forward" representation of a document as a
 sequence of terms.
 
+<a id="fig-inverted-index-structure"></a>
+**Diagram: a forward index (document to terms) versus an inverted index (term to documents)**
+
 ```mermaid
 flowchart LR
     subgraph "Forward index (document -> terms)"

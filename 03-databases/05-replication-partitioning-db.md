@@ -47,6 +47,9 @@ and, typically, weaker ordering/transactional guarantees across
 concurrently replicated tables compared to physical replication's exact
 byte-level fidelity.
 
+<a id="fig-physical-vs-logical-replication"></a>
+**Diagram: physical replication ships WAL bytes; logical replication decodes row-level changes**
+
 ```mermaid
 flowchart LR
     subgraph Physical replication
@@ -152,6 +155,9 @@ partitioning and replication in Cassandra are two views of the exact same
 underlying ring structure, not two independently-configured subsystems as
 they typically are in a relational database (where table partitioning and
 streaming replication are unrelated features).
+
+<a id="fig-hash-ring-replication-factor"></a>
+**Diagram: a consistent-hash ring where a key's partition owner replicates to the next N nodes**
 
 ```mermaid
 flowchart TD

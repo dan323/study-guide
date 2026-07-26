@@ -41,6 +41,9 @@ to observe *before* eventually.
 
 ### The spectrum, ordered from strongest to weakest
 
+<a id="fig-consistency-spectrum"></a>
+**Diagram: the consistency spectrum from linearizability to eventual consistency**
+
 ```mermaid
 flowchart LR
     A["Linearizability<br/>(strict serializability)"] --> B["Sequential consistency"]
@@ -63,6 +66,9 @@ between when it was invoked and when it completed — and crucially, that
 single global order is consistent with real, wall-clock time: if operation
 A completes before operation B begins (in real time), every observer must
 see A before B.
+
+<a id="fig-linearizability-read-after-ack"></a>
+**Diagram: under linearizability, every reader sees the write immediately after its ack**
 
 ```mermaid
 sequenceDiagram
@@ -125,6 +131,9 @@ user C, unrelated to A or B, posts something at roughly the same time,
 different readers are allowed to see C's post interleaved differently
 relative to A/B's exchange — there's no causal link, so no ordering
 requirement exists between them.
+
+<a id="fig-causal-consistency-comment-thread"></a>
+**Diagram: causally related posts are ordered for all; unrelated post C is not**
 
 ```mermaid
 sequenceDiagram

@@ -36,6 +36,9 @@ moment it's also exposed to every user, with no way to separate "is this
 code running correctly" from "should users be seeing this feature at
 all."
 
+<a id="fig-deploy-release-decoupling"></a>
+**Diagram: traditional deploy-as-release versus decoupled flag-gated release**
+
 ```mermaid
 flowchart LR
     subgraph "Traditional coupling"

@@ -73,7 +73,30 @@ def page_title(lines):
     return "Untitled"
 
 
+def merge_multiline_captions(lines):
+    """Joins a `**Diagram: ...**` caption that got line-wrapped across two
+    or more lines back into one logical line, so it still matches
+    DIAGRAM_CAPTION_RE. Defensive: authors should write these on one line."""
+    merged = list(lines)
+    i = 0
+    while i < len(merged):
+        stripped = merged[i].rstrip("\n").strip()
+        if stripped.startswith("**Diagram:") and not DIAGRAM_CAPTION_RE.match(stripped):
+            buf = stripped
+            j = i
+            while j + 1 < len(merged) and not buf.endswith("**"):
+                j += 1
+                buf += " " + merged[j].strip()
+                merged[j] = "\n"
+            merged[i] = buf + "\n"
+            i = j + 1
+        else:
+            i += 1
+    return merged
+
+
 def extract_figures(path, lines):
+    lines = merge_multiline_captions(lines)
     entries = []
     current_heading = page_title(lines)
     slug_counts = {}

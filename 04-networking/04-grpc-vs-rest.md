@@ -146,6 +146,9 @@ internally — the two are frequently used **together**, at different
 boundaries of the same system, rather than one replacing the other
 system-wide.
 
+<a id="fig-rest-edge-grpc-internal"></a>
+**Diagram: REST at the public edge gateway fronting internal service-to-service gRPC calls**
+
 ```mermaid
 flowchart LR
     Public["External clients<br/>(browsers, third-party integrators,<br/>uncoordinated consumers)"] -->|"REST / JSON over HTTPS -<br/>accessible, loosely coupled,<br/>human-debuggable"| Gateway["API Gateway"]

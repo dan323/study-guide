@@ -42,6 +42,9 @@ partitioning and replication are not two separate subsystems configured
 independently (as in a typical relational database, chapter 5 of this
 section) but two views of the exact same ring topology.
 
+<a id="fig-cassandra-ring-rf3"></a>
+**Diagram: Cassandra's ring — a key's replicas are the N nodes clockwise from its hash position**
+
 ```mermaid
 flowchart TD
     subgraph "Ring, RF=3"
@@ -112,6 +115,9 @@ made concrete here:
   anti-entropy mechanism section 01 chapter 7 named as necessary for
   leaderless systems to actually converge, made concrete with its actual
   underlying data structure (Merkle trees).
+
+<a id="fig-read-repair-hinted-handoff-anti-entropy"></a>
+**Diagram: hinted handoff, read repair, and anti-entropy repair converging replica state**
 
 ```mermaid
 flowchart TD

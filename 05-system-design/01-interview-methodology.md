@@ -50,6 +50,9 @@ Staff-level thinking (failure modes, tradeoffs, what breaks at scale).
 
 A widely effective, general-purpose allocation for a 45-minute interview:
 
+<a id="fig-45min-interview-timeline"></a>
+**Diagram: five-phase time allocation for a 45-minute system design interview**
+
 ```mermaid
 flowchart LR
     A["Requirements &<br/>scoping<br/>(5-10 min)"] --> B["Capacity<br/>estimation<br/>(3-5 min)"]

@@ -39,6 +39,9 @@ buckets aligned to clock boundaries), maintain a counter per window, and
 reject requests once the counter for the current window exceeds the
 limit, resetting the counter to zero at each window boundary.
 
+<a id="fig-fixed-window-counter"></a>
+**Diagram: fixed window counter resetting at clock boundaries**
+
 ```mermaid
 flowchart LR
     subgraph "Fixed window: 100 requests/minute"
@@ -119,6 +122,9 @@ this is often exactly the desired behavior (a client's typical usage
 pattern is bursty, not perfectly smooth, and a rate limiter that
 rejected all bursts even from an otherwise well-behaved, low-average-rate
 client would be needlessly restrictive).
+
+<a id="fig-token-bucket-refill"></a>
+**Diagram: token bucket capacity, refill rate, and request consumption**
 
 ```mermaid
 flowchart TD

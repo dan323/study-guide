@@ -36,6 +36,9 @@ independent, append-only, strictly ordered log. Kafka guarantees ordering
 that partition) but makes no ordering guarantee *across* partitions of the
 same topic.
 
+<a id="fig-topic-partitions-layout"></a>
+**Diagram: a topic split into three independent, strictly-ordered partitions**
+
 ```mermaid
 flowchart TD
     subgraph "Topic: order-events (3 partitions)"
@@ -100,6 +103,9 @@ the order of "process" vs. "commit" right, and understanding exactly which
 failure mode each ordering exposes you to, is table-stakes Kafka
 knowledge for a Staff-level conversation.
 
+<a id="fig-commit-before-vs-after-process"></a>
+**Diagram: committing before vs. after processing yields message loss vs. redelivery**
+
 ```mermaid
 sequenceDiagram
     participant B as Broker (partition log)
@@ -124,6 +130,9 @@ example, a real-time fraud-detection consumer group and a
 once-a-day batch analytics consumer group both read the exact same
 `order-events` topic, at wildly different paces, without interfering with
 each other at all.
+
+<a id="fig-consumer-group-partition-assignment"></a>
+**Diagram: two independent consumer groups assigned the same topic's partitions differently**
 
 ```mermaid
 flowchart TD

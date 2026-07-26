@@ -70,6 +70,9 @@ standard mechanism behind API gateway-style routing in a microservices
 architecture), specific headers (routing based on an API version header,
 or a feature-flag cookie), or even the request body.
 
+<a id="fig-l7-content-based-routing"></a>
+**Diagram: an L7 load balancer routing requests by URL path and header content**
+
 ```mermaid
 flowchart TD
     Client --> L7["L7 load balancer<br/>(terminates connection,<br/>parses HTTP)"]
@@ -136,6 +139,9 @@ tier, while still providing L7's content-aware routing capability at the
 tier where it's actually needed and where the additional processing
 overhead is proportionally smaller relative to the more targeted traffic
 already reaching that tier.
+
+<a id="fig-l4-l7-layered-architecture"></a>
+**Diagram: an L4 load balancer distributing connections across a pool of L7 load balancers**
 
 ```mermaid
 flowchart TD

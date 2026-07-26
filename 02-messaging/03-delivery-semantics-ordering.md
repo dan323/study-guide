@@ -45,6 +45,9 @@ The sender transmits a message and does not retry, regardless of whether
 it receives confirmation. If the message is lost in transit, or the
 receiver crashes before processing it, it is simply gone.
 
+<a id="fig-at-most-once-delivery"></a>
+**Diagram: at-most-once delivery — no retry, so a lost message is gone forever**
+
 ```mermaid
 sequenceDiagram
     participant S as Sender
@@ -65,6 +68,9 @@ The sender retries until it receives explicit confirmation, meaning a
 message can be delivered — and processed — more than once, if the
 confirmation itself is lost or delayed even though the message was
 actually received and handled.
+
+<a id="fig-at-least-once-duplicate-delivery"></a>
+**Diagram: at-least-once delivery — a lost ack triggers a retry and duplicate processing**
 
 ```mermaid
 sequenceDiagram
@@ -113,6 +119,9 @@ within the broker's transactional boundary, at-least-once with idempotent
 handling for anything crossing outside it" — is exactly the kind of
 precision that separates a strong Staff-level answer from a buzzword
 answer.
+
+<a id="fig-exactly-once-reframed"></a>
+**Diagram: true exactly-once delivery is impossible; the achievable equivalent is at-least-once plus idempotency**
 
 ```mermaid
 flowchart TD
@@ -188,6 +197,9 @@ in order," which the random key destroys). The correct partition key is
 whatever the smallest unit is for which relative ordering actually
 matters to downstream consumers — no coarser (unnecessary hot-spotting)
 and no finer (loses the required ordering guarantee).
+
+<a id="fig-partition-key-order-vs-uuid"></a>
+**Diagram: keying by order ID preserves order; keying by random UUID scatters an order's events**
 
 ```mermaid
 flowchart LR

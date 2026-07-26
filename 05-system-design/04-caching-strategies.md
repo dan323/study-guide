@@ -36,6 +36,9 @@ it. Writes go directly to the datastore, and the corresponding cache
 entry is either invalidated (removed, so the next read repopulates it) or
 updated directly.
 
+<a id="fig-cache-aside-sequence"></a>
+**Diagram: cache-aside sequence for cache hit, miss, and write with invalidation**
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -81,6 +84,9 @@ datastore are updated together, atomically from the application's
 perspective, so the cache is never stale relative to a write that's
 already been acknowledged.
 
+<a id="fig-write-through-sequence"></a>
+**Diagram: write-through sequence with synchronous cache-and-DB update**
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -114,6 +120,9 @@ underlying datastore updated **asynchronously**, later, in a batch or on
 a delay — directly, section 01 chapter 7's asynchronous replication
 tradeoff, applied to a cache-to-datastore relationship instead of a
 leader-to-follower one.
+
+<a id="fig-write-back-sequence"></a>
+**Diagram: write-back sequence with async flush of dirty writes to the DB**
 
 ```mermaid
 sequenceDiagram

@@ -34,6 +34,9 @@ A typical capacity estimation pass moves through a small number of
 derived quantities, each building on the last, using explicitly stated
 (and explicitly approximate) assumptions at every step:
 
+<a id="fig-capacity-estimation-workflow"></a>
+**Diagram: derived-quantity workflow from user count to server/shard count**
+
 ```mermaid
 flowchart TD
     Users["Total users /<br/>daily active users (DAU)"] --> Actions["Actions per user per day<br/>(reads, writes, or both)"]

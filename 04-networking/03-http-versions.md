@@ -74,6 +74,9 @@ head-of-line blocking: a slow response on stream 3 no longer blocks
 delivery of an already-ready response on stream 5, because they're not
 strictly serialized on the connection anymore.
 
+<a id="fig-http1-vs-http2-multiplexing"></a>
+**Diagram: HTTP/1.1's parallel serial connections versus HTTP/2's single multiplexed connection**
+
 ```mermaid
 flowchart LR
     subgraph "HTTP/1.1: 6 parallel connections, each serial"
@@ -130,6 +133,9 @@ a lost packet belonging to one QUIC stream only blocks that specific
 stream's delivery, while other streams on the same QUIC connection
 continue delivering data uninterrupted, because QUIC's ordering
 guarantee is scoped per-stream, not per-connection.
+
+<a id="fig-http2-vs-http3-hol-blocking"></a>
+**Diagram: a lost TCP segment blocking all HTTP/2 streams versus QUIC isolating loss per stream**
 
 ```mermaid
 flowchart TD

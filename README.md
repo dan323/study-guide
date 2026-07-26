@@ -44,6 +44,9 @@ Each chapter is self-contained enough to reference during an interview
 review, but is written assuming you have read what came before it in the
 same directory.
 
+<a id="fig-handbook-section-dependencies"></a>
+**Diagram: dependency order between the handbook's sections**
+
 ```mermaid
 flowchart TD
     DS["01 Distributed Systems<br/>(foundations)"] --> MSG["02 Messaging"]

@@ -40,6 +40,9 @@ request to whichever edge location is closest (or otherwise best-suited,
 by network conditions) to that specific user, rather than always to a
 single, fixed origin.
 
+<a id="fig-cdn-edge-locations"></a>
+**Diagram: origin server populating geographically distributed CDN edge locations**
+
 ```mermaid
 flowchart TD
     Origin["Origin server<br/>(e.g., Virginia)"]

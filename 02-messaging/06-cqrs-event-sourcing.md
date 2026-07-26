@@ -55,6 +55,9 @@ for read-heavy use cases (requiring joins across many tables to answer a
 question a reader asks constantly), and a schema denormalized for
 fast reads makes enforcing write-side invariants harder.
 
+<a id="fig-cqrs-write-read-model-split"></a>
+**Diagram: one write model feeding two independently-shaped, event-synchronized read models**
+
 ```mermaid
 flowchart LR
     Client -->|command: PlaceOrder| WriteModel["Write model<br/>(normalized, enforces invariants)"]
@@ -97,6 +100,9 @@ at the cost of losing CQRS's benefits entirely.
 event, and derives current state by replaying (folding over) the full
 sequence of events for a given entity, rather than storing current state
 directly.
+
+<a id="fig-event-sourcing-fold-to-state"></a>
+**Diagram: an order's current state derived by folding over its full event history**
 
 ```mermaid
 flowchart TD
@@ -154,6 +160,9 @@ events, or on a schedule) persist the computed current state as of a
 specific event, so that reconstructing current state only requires
 replaying events *since* the last snapshot, not from the beginning of
 time.
+
+<a id="fig-snapshot-plus-replay"></a>
+**Diagram: reconstructing state from a snapshot plus only the events since it**
 
 ```mermaid
 flowchart LR

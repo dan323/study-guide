@@ -64,6 +64,9 @@ for bulk data) while authenticating the server's identity and protecting
 the key-agreement process itself from eavesdropping or tampering — all
 before a single byte of application data is exchanged.
 
+<a id="fig-tls13-handshake"></a>
+**Diagram: TLS 1.3 handshake completing key exchange and server authentication in one round trip**
+
 ```mermaid
 sequenceDiagram
     participant C as Client
@@ -134,6 +137,9 @@ private, internal CA the organization runs itself, rather than a public
 one), giving the server cryptographic proof of the client's identity at
 the transport layer, before any application-level authentication even
 begins.
+
+<a id="fig-mtls-handshake"></a>
+**Diagram: mTLS handshake where both client and server present and verify certificates**
 
 ```mermaid
 sequenceDiagram

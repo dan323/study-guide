@@ -63,6 +63,9 @@ behavior — a small φ means "this gap is unremarkable given how this node
 usually behaves," a large φ means "this gap is now extremely unlikely if
 the node were actually still alive and just following its normal pattern."
 
+<a id="fig-phi-accrual-pipeline"></a>
+**Diagram: phi-accrual failure detection pipeline from heartbeat history to suspicion**
+
 ```mermaid
 flowchart TD
     A["Node's historical heartbeat<br/>inter-arrival times"] --> B["Estimate distribution<br/>(mean, variance)"]
@@ -111,6 +114,9 @@ SWIM decomposes into two mechanisms:
    necessarily mean B is down; it might mean the A–B path specifically is
    degraded even though B is reachable from elsewhere). Only if none of the
    indirect probes succeed either is the member marked as suspected.
+
+<a id="fig-swim-indirect-probe"></a>
+**Diagram: SWIM's indirect probe via helper nodes after a direct probe times out**
 
 ```mermaid
 sequenceDiagram

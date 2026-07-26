@@ -46,6 +46,9 @@ that are currently healthy and ready — meaning at any given moment during
 the rollout, a mix of old and new versions are simultaneously serving live
 traffic.
 
+<a id="fig-rolling-deployment-progression"></a>
+**Diagram: rolling deployment replacing instances one at a time**
+
 ```mermaid
 flowchart LR
     subgraph "Rolling deployment progression"
@@ -87,6 +90,9 @@ fully deployed and verified healthy, traffic is switched from blue to
 green — typically via a load balancer or DNS change (section 04 chapters
 5 and 7) — all at once, or very close to it.
 
+<a id="fig-blue-green-cutover"></a>
+**Diagram: blue-green deployment with instant traffic cutover**
+
 ```mermaid
 flowchart TD
     LB["Load balancer / router"]
@@ -123,6 +129,9 @@ monitored on this limited exposure; if it looks healthy, the fraction
 receiving the new version is gradually increased until it reaches 100%,
 and if problems are detected, the canary is rolled back while only a
 small fraction of traffic was ever exposed to the issue.
+
+<a id="fig-canary-staged-rollout"></a>
+**Diagram: canary deployment staged traffic increase with rollback path**
 
 ```mermaid
 flowchart LR

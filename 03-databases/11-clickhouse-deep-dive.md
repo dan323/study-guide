@@ -46,6 +46,9 @@ means an aggregate query touching only 2 of a table's 50 columns still
 has to read all 50 columns' worth of data for every row scanned, because
 they're physically interleaved together on disk.
 
+<a id="fig-row-vs-column-storage"></a>
+**Diagram: row-oriented storage interleaves columns; column-oriented storage keeps each contiguous**
+
 ```mermaid
 flowchart TD
     subgraph "Row-oriented storage"
@@ -155,6 +158,9 @@ CDC/outbox mechanisms covered in chapter 5 of this section and section 02
 chapter 5 — specifically to serve analytical, aggregate queries over that
 same data at a scale and speed the OLTP system was never designed to
 provide.
+
+<a id="fig-oltp-clickhouse-cdc-pipeline"></a>
+**Diagram: an OLTP database feeding ClickHouse via a CDC/event pipeline for analytics**
 
 ```mermaid
 flowchart LR

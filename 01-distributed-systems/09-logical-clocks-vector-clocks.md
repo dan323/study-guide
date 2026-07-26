@@ -92,6 +92,9 @@ physical clocks:
 - When receiving a message with counter value `t`, a process sets its own
   counter to `max(local_counter, t) + 1` before processing the message.
 
+<a id="fig-lamport-clock-exchange"></a>
+**Diagram: two processes exchanging messages while incrementing Lamport counters**
+
 ```mermaid
 sequenceDiagram
     participant P1 as Process 1
@@ -136,6 +139,9 @@ collapsing everything into one shared integer:
 - When receiving a message with vector `V_msg`, a process sets its own
   vector to the element-wise maximum of its current vector and `V_msg`,
   then increments its own entry.
+
+<a id="fig-vector-clock-concurrent-detection"></a>
+**Diagram: vector clocks showing P1 and P3's unrelated events as concurrent**
 
 ```mermaid
 sequenceDiagram

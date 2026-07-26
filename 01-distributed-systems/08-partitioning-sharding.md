@@ -54,6 +54,9 @@ ability to do efficient range scans, since keys that were adjacent in the
 original key space are now scattered essentially randomly across
 partitions.
 
+<a id="fig-range-vs-hash-partitioning"></a>
+**Diagram: range partitioning by key vs. hash partitioning by hash(key) mod 3**
+
 ```mermaid
 flowchart TD
     subgraph Range Partitioning
@@ -107,6 +110,9 @@ Both nodes and keys are hashed onto the same circular hash space (a
 "ring"); each key is assigned to the first node encountered walking
 clockwise from the key's position on the ring.
 
+<a id="fig-consistent-hashing-ring"></a>
+**Diagram: nodes placed on a consistent-hashing ring, keys owned by the next node clockwise**
+
 ```mermaid
 flowchart TD
     subgraph "Hash ring (0 to 2^32-1, wrapping)"
@@ -135,6 +141,9 @@ so load imbalance from any individual unlucky placement averages out, and
 when a physical node is added or removed, its many small virtual-node
 slices are spread across many other nodes rather than dumping/absorbing
 one large contiguous chunk to/from a single neighbor.
+
+<a id="fig-virtual-nodes-comparison"></a>
+**Diagram: uneven arcs without virtual nodes vs. smoothed-out load with them**
 
 ```mermaid
 flowchart LR
