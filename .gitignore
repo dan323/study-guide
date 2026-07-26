@@ -38,3 +38,7 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+
+### MkDocs site build ###
+/.site-src/
+/site/
