@@ -146,7 +146,7 @@ sequenceDiagram
     B->>B: replies "nice work"
     Note over C: C's post is causally<br/>independent of A/B
 
-    Note over A,B,C: Every reader must see A before B.<br/>Readers may see C before, between,<br/>or after A/B — any order is valid.
+    Note over A,C: Every reader must see A before B.<br/>Readers may see C before, between,<br/>or after A/B — any order is valid.
 ```
 
 Implementing causal consistency requires tracking causality explicitly —
