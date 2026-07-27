@@ -141,9 +141,9 @@ sequenceDiagram
     participant B as User B
     participant C as User C (unrelated)
 
-    A->>A: post("shipped the refactor")
+    A->>A: posts "shipped the refactor"
     Note over A,B: B's reply causally depends on<br/>having seen A's post
-    B->>B: reply("nice work")
+    B->>B: replies "nice work"
     Note over C: C's post is causally<br/>independent of A/B
 
     Note over A,B,C: Every reader must see A before B.<br/>Readers may see C before, between,<br/>or after A/B — any order is valid.
