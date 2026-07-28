@@ -387,3 +387,114 @@ be sparse until more of `01-distributed-systems/` exists.
   switching traffic between them instantly, providing the fastest
   possible rollback at the cost of temporarily doubled infrastructure.
   See `05-system-design/09-deployment-strategies.md`.
+- **IAM role** — an identity with no credentials of its own; a principal
+  assumes it via STS and receives short-lived, auto-expiring temporary
+  credentials scoped to the role's permission policy. See
+  `06-cloud/01-iam.md`.
+- **Identity-based vs. resource-based policy** — an identity-based
+  policy attaches to a user/role/group and states what that principal
+  can do; a resource-based policy attaches to a resource (e.g. an S3
+  bucket) and states who can reach it, independent of the caller's own
+  policy — the mechanism behind cross-account and public access. See
+  `06-cloud/01-iam.md`.
+- **Explicit deny (IAM)** — an explicit `Deny` statement in any
+  applicable IAM policy overrides every `Allow`, anywhere in the
+  evaluated policy set; the only reliable way to guarantee an action is
+  blocked. See `06-cloud/01-iam.md`.
+- **Trust policy vs. permission policy (IAM role)** — a role's trust
+  policy specifies who can assume it; its permission policy specifies
+  what it can do once assumed. See `06-cloud/01-iam.md`.
+- **Permission boundary** — a policy capping the maximum permissions one
+  IAM identity's own policies can ever grant, without granting anything
+  itself. See `06-cloud/01-iam.md`.
+- **Service Control Policy (SCP)** — an AWS Organizations-level policy
+  capping the maximum permissions available to every principal in an
+  account or organizational unit, including that account's root user;
+  never grants, only restricts. See `06-cloud/01-iam.md`.
+- **EBS vs. instance store** — EBS is network-attached block storage,
+  replicated within an AZ, persisting independent of instance
+  lifecycle; instance store is physically local, faster, and lost on
+  stop/terminate. See `06-cloud/02-ec2-s3-rds-aurora.md`.
+- **Durability vs. availability (S3)** — durability is whether data is
+  ever lost (S3: ~11 nines); availability is whether a request succeeds
+  right now (~99.9%) — a transient failure can reduce availability
+  without any data loss. See `06-cloud/02-ec2-s3-rds-aurora.md`.
+- **RDS Multi-AZ vs. read replica** — Multi-AZ is a synchronous,
+  non-readable standby for automatic failover; a read replica is
+  asynchronous, readable, and scales reads — neither substitutes for
+  the other. See `06-cloud/02-ec2-s3-rds-aurora.md`.
+- **Aurora storage quorum** — Aurora's storage layer replicates 6 ways
+  across 3 AZs, acknowledging writes at a 4-of-6 quorum and guaranteeing
+  consistent reads at a 3-of-6 quorum; since 4+3 > 6, any write and read
+  quorum are guaranteed to overlap. See `06-cloud/02-ec2-s3-rds-aurora.md`.
+- **Cold start (Lambda)** — the added Init-phase latency (runtime
+  startup, module-level code execution) paid when an invocation has no
+  already-warm, frozen execution environment to reuse. See
+  `06-cloud/03-lambda.md`.
+- **Reserved vs. provisioned concurrency (Lambda)** — reserved
+  concurrency guarantees and caps one function's slice of an account's
+  shared concurrency pool (a bulkhead); provisioned concurrency
+  pre-warms execution environments to eliminate cold starts, billed
+  continuously. See `06-cloud/03-lambda.md`.
+- **Visibility timeout (SQS)** — the window after a consumer receives a
+  message during which it's hidden from other consumers; if not deleted
+  before the timeout elapses, it becomes visible again for redelivery —
+  the actual at-least-once delivery mechanism, requiring idempotent
+  consumers. See `06-cloud/04-sqs-sns-kinesis.md`.
+- **SNS + SQS fan-out** — pairing an SNS topic with one dedicated SQS
+  queue per subscriber, converting SNS's transient push-and-forget
+  delivery into a durable, retryable, independently-paced buffer per
+  downstream service. See `06-cloud/04-sqs-sns-kinesis.md`.
+- **Kinesis shard** — a Kinesis Data Stream's explicitly provisioned
+  partition, with a fixed throughput ceiling; scaling a stream in
+  provisioned mode requires an explicit reshard (split/merge), unlike a
+  self-managed Kafka cluster's more automatic rebalancing. See
+  `06-cloud/04-sqs-sns-kinesis.md`.
+- **CloudFront cache key** — the set of dimensions (path, plus any
+  configured headers/cookies/query strings) that determine whether two
+  requests hit the same cached object; too narrow risks serving stale
+  or wrong content across users, too wide fragments the cache toward a
+  near-zero hit rate. See `06-cloud/05-cloudfront.md`.
+- **Origin Access Control (OAC)** — a CloudFront mechanism letting an S3
+  origin's bucket policy allow requests only from a specific
+  distribution, keeping the origin unreachable directly — effective
+  only if the bucket isn't also left publicly readable. See
+  `06-cloud/05-cloudfront.md`.
+- **ECS vs. EKS** — ECS is AWS-proprietary and operationally simpler;
+  EKS runs standard, portable Kubernetes at the cost of a larger
+  operational surface even with a managed control plane. See
+  `06-cloud/06-ecs-vs-eks.md`.
+- **Fargate** — a launch type (ECS or EKS) that removes the underlying
+  EC2 instance layer entirely, billing per task/Pod's actual resource
+  usage — Lambda's pay-for-what-you-use model applied to containers.
+  See `06-cloud/06-ecs-vs-eks.md`.
+- **GCP IAM hierarchy inheritance** — GCP IAM policy bindings attach at
+  any level of the Organization → Folder → Project → Resource hierarchy
+  and inherit downward by default; Organization Policies, not bindings,
+  are GCP's restriction-only, SCP-shaped guardrail. See
+  `06-cloud/07-gcp.md`.
+- **Cloud Spanner** — a globally-distributed, externally consistent
+  relational database using TrueTime (bounded clock uncertainty via
+  atomic clocks/GPS) to order transactions across regions; a distinct
+  architecture from Aurora's single-region quorum-replicated storage,
+  not an equivalent. See `06-cloud/07-gcp.md`.
+- **Pub/Sub (GCP)** — a unified messaging service where each
+  subscription to a topic is natively durable (an ack deadline
+  analogous to SQS's visibility timeout), covering what AWS splits
+  across SNS and SQS in one service; has no clean native equivalent to
+  Kinesis's sharded, ordered log. See `06-cloud/07-gcp.md`.
+- **Entra ID vs. Azure RBAC** — Azure separates identity (Microsoft
+  Entra ID: who exists) from authorization (Azure RBAC: role
+  assignments at a scope) into two distinct services, unlike AWS/GCP's
+  unified IAM. See `06-cloud/08-azure.md`.
+- **Cosmos DB tunable consistency** — five explicit, per-container-
+  selectable consistency levels (strong, bounded staleness, session,
+  consistent prefix, eventual), making the consistency/latency tradeoff
+  an application-level choice rather than one fixed architectural
+  commitment. See `06-cloud/08-azure.md`.
+- **Azure's four-way messaging split** — Queue Storage (SQS-like),
+  Service Bus (topics/subscriptions/sessions, SQS+SNS richness in one),
+  Event Grid (reactive routing, EventBridge-like), and Event Hubs
+  (Kinesis/Kafka-equivalent partitioned log) — split by broker feature
+  richness rather than AWS's delivery-model split. See
+  `06-cloud/08-azure.md`.

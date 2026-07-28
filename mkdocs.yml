@@ -63,6 +63,15 @@ nav:
       - 05-system-design/08-feature-flags.md
       - 05-system-design/09-deployment-strategies.md
       - 05-system-design/10-autoscaling-cost-optimization.md
+  - Cloud:
+      - 06-cloud/01-iam.md
+      - 06-cloud/02-ec2-s3-rds-aurora.md
+      - 06-cloud/03-lambda.md
+      - 06-cloud/04-sqs-sns-kinesis.md
+      - 06-cloud/05-cloudfront.md
+      - 06-cloud/06-ecs-vs-eks.md
+      - 06-cloud/07-gcp.md
+      - 06-cloud/08-azure.md
   - Glossary: GLOSSARY.md
   - Roadmap: ROADMAP.md
   - Figure Index: 12-figure-index/README.md

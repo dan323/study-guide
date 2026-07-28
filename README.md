@@ -73,7 +73,7 @@ flowchart TD
 | `03-databases/` | ACID/BASE, MVCC, isolation levels, locking, replication, partitioning, PostgreSQL, Redis, Elasticsearch, MongoDB, Cassandra, ClickHouse |
 | `04-networking/` | TCP/UDP, TLS, HTTP/1.1/2/3, gRPC, REST, DNS, CDN, load balancers, reverse proxies, connection pooling |
 | `05-system-design/` | Interview methodology, capacity estimation, API design, caching, rate limiting, circuit breakers, deployment strategies |
-| `06-cloud/` | AWS primitives: IAM, EC2, S3, RDS/Aurora, Lambda, SQS/SNS, Kinesis, CloudFront, ECS/EKS |
+| `06-cloud/` | AWS primitives: IAM, EC2, S3, RDS/Aurora, Lambda, SQS/SNS, Kinesis, CloudFront, ECS/EKS — followed by GCP and Azure chapters mapping the same concepts onto each platform's equivalents and naming |
 | `07-kubernetes/` | Pods, Deployments, Services, Ingress, StatefulSets, DaemonSets, Jobs, volumes, autoscaling, networking |
 | `08-observability/` | Logging, metrics, tracing, Prometheus, Grafana, OpenTelemetry, Jaeger, SLIs/SLOs/SLAs |
 | `09-security/` | OAuth, OIDC, JWT, mTLS, secrets management, encryption, PCI, GDPR, authn/authz |

@@ -107,12 +107,37 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 
 ## 06 — Cloud
 
-- ⬜ IAM
-- ⬜ EC2, S3, RDS, Aurora
-- ⬜ Lambda
-- ⬜ SQS, SNS, Kinesis
-- ⬜ CloudFront
-- ⬜ ECS vs EKS
+- ✅ `01-iam.md` — IAM: users vs roles, identity-based vs resource-based
+  policies, policy evaluation order, AssumeRole and trust policies,
+  permission boundaries, Service Control Policies, workload identity
+- ✅ `02-ec2-s3-rds-aurora.md` — EC2 instance types, EBS vs instance
+  store, security groups; S3 object storage, durability vs
+  availability, consistency history, storage classes; RDS Multi-AZ vs
+  read replicas; Aurora's quorum-based distributed storage layer
+- ✅ `03-lambda.md` — Invocation models (sync/async/poll-based), the
+  execution environment lifecycle and cold starts, provisioned vs
+  reserved concurrency, execution roles, and the cost crossover vs
+  always-on compute
+- ✅ `04-sqs-sns-kinesis.md` — SQS visibility timeout and FIFO vs
+  standard; SNS transient fan-out and the SNS+SQS durable fan-out
+  pattern; Kinesis shards, resharding, and enhanced fan-out
+- ✅ `05-cloudfront.md` — Distributions, origins, and cache behaviors;
+  the cache key as the main correctness/hit-rate lever; Origin Access
+  Control; invalidation vs versioned URLs; CloudFront Functions vs
+  Lambda@Edge
+- ✅ `06-ecs-vs-eks.md` — ECS tasks/services/clusters, EC2 vs Fargate
+  launch types, EKS's managed control plane, and the portability vs
+  operational-simplicity tradeoff
+- ✅ `07-gcp.md` — GCP equivalents for every AWS service above, with
+  deep dives on the genuine structural differences: IAM's hierarchy-
+  based inheritance, Spanner vs Aurora, Pub/Sub's unified messaging
+  model, and global-by-default networking
+- ✅ `08-azure.md` — Azure equivalents for every AWS service above,
+  with deep dives on Entra ID/RBAC's separate identity model, Cosmos
+  DB's tunable consistency, the four-way messaging split, and Front
+  Door's convergence
+
+**Section 06 — Cloud is complete.**
 
 ## 07 — Kubernetes
 
