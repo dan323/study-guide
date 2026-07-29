@@ -41,6 +41,7 @@ SECTION_TITLES = {
     "04-networking": "04 - Networking",
     "05-system-design": "05 - System Design",
     "06-cloud": "06 - Cloud",
+    "07-kubernetes": "07 - Kubernetes",
 }
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")

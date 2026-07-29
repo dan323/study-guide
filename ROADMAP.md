@@ -141,8 +141,14 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 
 ## 07 — Kubernetes
 
-- ⬜ Pods, Deployments, Services
-- ⬜ Ingress
+- ✅ `01-pods-deployments-services.md` — Pods as the disposable unit;
+  the reconciliation-loop pattern; ReplicaSets vs Deployments and how
+  rolling updates/rollback actually work; Services and label-selector
+  routing
+- ✅ `02-ingress.md` — Consolidating LoadBalancer Services into one L7
+  entry point; the Ingress object vs the Ingress Controller;
+  host/path routing; centralized TLS; annotation portability vs
+  Gateway API
 - ⬜ StatefulSets, DaemonSets
 - ⬜ Jobs, CronJobs
 - ⬜ Volumes

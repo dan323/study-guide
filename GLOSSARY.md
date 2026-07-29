@@ -498,3 +498,28 @@ be sparse until more of `01-distributed-systems/` exists.
   (Kinesis/Kafka-equivalent partitioned log) — split by broker feature
   richness rather than AWS's delivery-model split. See
   `06-cloud/08-azure.md`.
+- **Reconciliation loop** — the pattern behind every Kubernetes
+  controller: continuously compare desired state (submitted spec) to
+  actual cluster state and take corrective action to close any gap,
+  rather than executing a one-time imperative command. See
+  `07-kubernetes/01-pods-deployments-services.md`.
+- **Pod** — Kubernetes's smallest deployable unit: one or more
+  containers sharing a network namespace and storage volumes,
+  scheduled and lifecycled together; disposable by design — a dead Pod
+  is replaced by a new one, never resurrected in place. See
+  `07-kubernetes/01-pods-deployments-services.md`.
+- **ReplicaSet vs. Deployment** — a ReplicaSet ensures N replicas of a
+  Pod template exist; a Deployment manages which ReplicaSet is
+  currently live, implementing rolling updates by scaling a new
+  ReplicaSet up as the old one scales down, gated by readiness probes.
+  See `07-kubernetes/01-pods-deployments-services.md`.
+- **Service (Kubernetes)** — a stable virtual IP/DNS name routing to
+  whichever Pods currently match a label selector, rather than to any
+  specific Pod identity — lets a rolling update shift live traffic
+  without any change to the Service's own configuration. See
+  `07-kubernetes/01-pods-deployments-services.md`.
+- **Ingress vs. Ingress Controller** — an Ingress object declares
+  host/path-to-Service routing rules and does nothing on its own; an
+  Ingress Controller watches Ingress objects (the same reconciliation-
+  loop pattern) and programs an actual proxy/load balancer to match.
+  See `07-kubernetes/02-ingress.md`.

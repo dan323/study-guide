@@ -27,6 +27,8 @@ CONTENT_PATHS=(
   03-databases
   04-networking
   05-system-design
+  06-cloud
+  07-kubernetes
   12-figure-index
 )
 

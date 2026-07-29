@@ -72,6 +72,9 @@ nav:
       - 06-cloud/06-ecs-vs-eks.md
       - 06-cloud/07-gcp.md
       - 06-cloud/08-azure.md
+  - Kubernetes:
+      - 07-kubernetes/01-pods-deployments-services.md
+      - 07-kubernetes/02-ingress.md
   - Glossary: GLOSSARY.md
   - Roadmap: ROADMAP.md
   - Figure Index: 12-figure-index/README.md
