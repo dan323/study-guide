@@ -75,6 +75,17 @@ nav:
   - Kubernetes:
       - 07-kubernetes/01-pods-deployments-services.md
       - 07-kubernetes/02-ingress.md
+  - Interview Prep - Super.xyz:
+      - interview-prep/super/README.md
+      - interview-prep/super/01-oop-design-theory.md
+      - interview-prep/super/02-data-structures-and-complexity.md
+      - interview-prep/super/03-progressive-domain-exercises.md
+      - interview-prep/super/04-code-review-practice.md
+      - interview-prep/super/05-mock-interview-playbook.md
+      - interview-prep/super/06-system-design-fundamentals.md
+      - interview-prep/super/07-system-design-practice-problems.md
+      - interview-prep/super/08-system-design-mock-playbook.md
+      - interview-prep/super/09-solved-example-live-odds-board.md
   - Glossary: GLOSSARY.md
   - Roadmap: ROADMAP.md
   - Figure Index: 12-figure-index/README.md

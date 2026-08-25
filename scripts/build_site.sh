@@ -30,6 +30,7 @@ CONTENT_PATHS=(
   06-cloud
   07-kubernetes
   12-figure-index
+  interview-prep/super
 )
 
 echo "==> Staging content into ${STAGE_DIR}/"
@@ -38,7 +39,12 @@ mkdir -p "$STAGE_DIR"
 
 for path in "${CONTENT_PATHS[@]}"; do
   if [ -e "$path" ]; then
-    cp -R "$path" "$STAGE_DIR/"
+    # Preserve any parent directory (e.g. interview-prep/super) so staged
+    # paths match the repo layout the nav/edit links expect, not just the
+    # basename.
+    dest_parent="$STAGE_DIR/$(dirname "$path")"
+    mkdir -p "$dest_parent"
+    cp -R "$path" "$dest_parent/"
   else
     echo "    (skipping missing path: $path)"
   fi
