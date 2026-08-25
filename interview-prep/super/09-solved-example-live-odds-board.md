@@ -102,46 +102,48 @@ minted at button-tap) is what Phase 3 depends on.
 ```mermaid
 flowchart TB
     subgraph Clients
-        C1[Web / Mobile Client]
+        C1["Web / Mobile Client"]
     end
 
     subgraph Edge
-        GW[API Gateway / BFF]
-        RT[Realtime Gateway<br/>WebSocket fan-out, stateless, horizontally scaled]
+        GW["API Gateway / BFF"]
+        RT["Realtime Gateway<br/>WebSocket fan-out, stateless, horizontally scaled"]
     end
 
     subgraph Odds Path
-        FEED[External Odds Provider Feed]
-        ING[Odds Ingestion Service]
-        KODDS[(Kafka topic: odds.updates<br/>partitioned by eventId)]
-        OCACHE[(Odds Cache — Redis<br/>current price per market)]
+        FEED["External Odds Provider Feed"]
+        ING["Odds Ingestion Service"]
+        KODDS[("Kafka topic: odds.updates<br/>partitioned by eventId")]
+        OCACHE[("Odds Cache — Redis<br/>current price per market")]
     end
 
     subgraph Bet Path
-        BET[Bet Placement Service]
-        RISK[Risk / Validation Service]
-        LEDGER[Ledger & Balance Service]
-        DB[(Postgres — Bets + Ledger<br/>system of record)]
-        KBETS[(Kafka topic: bet.placed)]
+        BET["Bet Placement Service"]
+        RISK["Risk / Validation Service"]
+        LEDGER["Ledger and Balance Service"]
+        DB[("Postgres — Bets + Ledger<br/>system of record")]
+        KBETS[("Kafka topic: bet.placed")]
     end
 
-    C1 -->|GET odds snapshot, POST /bets| GW
-    C1 -->|WS subscribe| RT
+    DOWN["Settlement, analytics,<br/>notifications (out of scope here)"]
+
+    C1 -->|"GET odds snapshot, POST /bets"| GW
+    C1 -->|"WS subscribe"| RT
 
     GW --> BET
     BET --> RISK
-    BET -->|read current odds| OCACHE
-    BET -->|debit balance + write bet, one transaction| LEDGER
+    BET -->|"read current odds"| OCACHE
+    BET -->|"debit balance + write bet, one transaction"| LEDGER
     LEDGER --> DB
-    BET -->|publish| KBETS
+    BET -->|"publish"| KBETS
 
     FEED --> ING
     ING --> KODDS
     KODDS --> OCACHE
     KODDS --> RT
-    RT -->|push update| C1
+    RT -->|"push update"| C1
 
-    KBETS -.->|consumed by settlement,<br/>analytics, notifications<br/>(out of scope here)| KBETS
+    KBETS -.->|"consumed downstream by"| DOWN
 ```
 
 Notes on the shape, since an interviewer will ask "why these boxes":
@@ -410,21 +412,21 @@ query, rather than querying the transactional shards live.
 ```mermaid
 flowchart LR
     subgraph "Odds Path at Peak"
-        K[Kafka: odds.updates<br/>hot partition for mega-event]
-        SPLIT[Dedicated consumer:<br/>fans hot partition out to<br/>N pub-sub channels]
-        PS1[(channel: event123-shard-1)]
-        PS2[(channel: event123-shard-2)]
-        PSn[(channel: event123-shard-N)]
-        RT1[Gateway node 1<br/>subscribes to shard-1]
-        RT2[Gateway node 2<br/>subscribes to shard-2]
-        RTn[Gateway node N]
+        K["Kafka: odds.updates<br/>hot partition for mega-event"]
+        SPLIT["Dedicated consumer:<br/>fans hot partition out to<br/>N pub-sub channels"]
+        PS1[("channel: event123-shard-1")]
+        PS2[("channel: event123-shard-2")]
+        PSn[("channel: event123-shard-N")]
+        RT1["Gateway node 1<br/>subscribes to shard-1"]
+        RT2["Gateway node 2<br/>subscribes to shard-2"]
+        RTn["Gateway node N"]
     end
     K --> SPLIT
     SPLIT --> PS1 --> RT1
     SPLIT --> PS2 --> RT2
     SPLIT --> PSn --> RTn
-    RT1 -->|push| CLIENTS1[~subset of 1M clients]
-    RT2 -->|push| CLIENTS2[~subset of 1M clients]
+    RT1 -->|"push"| CLIENTS1["subset of ~1M clients"]
+    RT2 -->|"push"| CLIENTS2["subset of ~1M clients"]
 ```
 
 ---
