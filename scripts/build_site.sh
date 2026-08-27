@@ -30,7 +30,7 @@ CONTENT_PATHS=(
   06-cloud
   07-kubernetes
   12-figure-index
-  interview-prep/super
+  interview-prep/README.md
 )
 
 echo "==> Staging content into ${STAGE_DIR}/"

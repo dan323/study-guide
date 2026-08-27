@@ -42,3 +42,6 @@ bin/
 ### MkDocs site build ###
 /.site-src/
 /site/
+
+### Untracked local-only content ###
+/interview-prep/super/
