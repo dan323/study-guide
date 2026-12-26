@@ -495,12 +495,16 @@ sequenceDiagram
 ```
 
 A driver's app asks to go online in the region where it now is, whether after
-a trip or after travelling while offline. A region that cannot accept looks up
-the home region and asks it to hand the driver over. The relay marks a handoff
-delivered only after both the new region and the directory have it, so a failed
-directory update is retried.
+a trip or after travelling while offline. A region that already holds them as
+`AVAILABLE`, `OFFERED` or `ON_TRIP` returns that status as success, so a
+repeated request is harmless. A region where the driver has no row, or a
+`MOVED` one, refuses, looks up the home region and, if that is another region,
+asks it to hand the driver over. The relay marks a handoff delivered only after
+both the new region and the directory have it, so a failed directory update is
+retried.
 
-Region A gives up the driver, only if they hold no offer or trip:
+Region A gives up the driver, only if they hold no offer or trip, and never to
+itself (`$2` is the destination, `$3` is region A's own name):
 
 ```sql
 WITH moved AS (
@@ -508,6 +512,7 @@ WITH moved AS (
      SET status = 'MOVED', home_epoch = home_epoch + 1,
          trip_id = NULL, offer_id = NULL, offer_expires_at = NULL
    WHERE driver_id = $1 AND status IN ('OFFLINE','AVAILABLE')
+     AND $2::text <> $3::text
   RETURNING driver_id, home_epoch
 )
 INSERT INTO handoffs (driver_id, epoch, to_region)
