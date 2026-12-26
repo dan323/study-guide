@@ -88,7 +88,7 @@ reappears. Where revocation must be immediate, use opaque tokens with
 introspection, or a denylist.
 
 <a id="fig-refresh-rotation"></a>
-**Figure 9.2.2: refresh token rotation turns theft into a detectable event**
+**Figure 9.2.2: refresh token rotation can expose theft when a used token reappears**
 
 ```mermaid
 flowchart TD
@@ -96,10 +96,18 @@ flowchart TD
     R1 -->|"used again"| Alarm["Reuse detected:<br/>revoke the whole family"]
 ```
 
+Rotation is not a guarantee. Reuse shows up only if both the thief and the
+real client present tokens from the family, and access tokens already issued
+stay valid until they expire.
+
 Browser apps are exposed to script injection; keeping tokens on a
 backend-for-frontend and giving the browser only a session cookie avoids
-holding them in JavaScript. **Sender-constrained** tokens (mTLS-bound or
-DPoP) make a stolen token useless without the client's key.
+holding them in JavaScript. Browsers send cookies automatically, so the
+backend-for-frontend must also defend against cross-site request forgery
+(CSRF): `SameSite` plus a CSRF token, or a required custom header with a
+strict CORS policy. Neither stops injected script from making requests
+through it while the page is open. **Sender-constrained** tokens (mTLS-bound
+or DPoP) make a stolen token useless without the client's key.
 
 ## Tradeoffs
 
