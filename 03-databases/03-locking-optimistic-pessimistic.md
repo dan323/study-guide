@@ -93,9 +93,10 @@ flowchart LR
 
 Database engines detect this via a **wait-for graph** (tracking which
 transaction is waiting on a lock held by which other transaction) and
-resolve it by picking a **deadlock victim** — typically the transaction
-that has done the least work, or would be cheapest to roll back — aborting
-it with an error the application must catch and retry. The application-
+resolve it by picking a **deadlock victim** and aborting it with an error
+the application must catch and retry. How the victim is chosen is
+engine-specific: MySQL/InnoDB tries to roll back a small transaction, while
+PostgreSQL documents its choice as difficult to predict. The application-
 level fix precisely mirrors section 01 chapter 1's prevention technique:
 establish a consistent lock acquisition order across all code paths (e.g.,
 always lock rows in ascending primary key order) so the cyclic wait
@@ -166,7 +167,7 @@ across an entire system:
 |---|---|---|
 | Low (most rows rarely touched concurrently) | Optimistic | No blocking overhead paid for conflicts that almost never happen |
 | High (many transactions target the same specific rows, e.g., a single popular inventory item during a flash sale) | Pessimistic | Avoids repeated wasted work from retried optimistic conflicts; serializes access predictably |
-| Correctness is more critical than throughput, and conflicts must never silently retry-and-possibly-livelock | Pessimistic | Predictable, bounded wait rather than an unbounded retry loop under adversarial contention |
+| Correctness is more critical than throughput, and conflicts must never silently retry-and-possibly-livelock | Pessimistic | Predictable wait (bounded if a lock timeout such as PostgreSQL's `lock_timeout` is set; the default is to wait indefinitely) rather than an unbounded retry loop under adversarial contention |
 | High throughput is critical and occasional conflict/retry is cheap to handle | Optimistic | Maximizes parallelism for the common uncontended case |
 
 A concrete, frequently-tested scenario: a flash sale on a single limited-

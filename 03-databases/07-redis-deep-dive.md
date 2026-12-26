@@ -110,9 +110,10 @@ Redis offers make genuinely different tradeoffs:
   process crashes — a snapshot interval of 5 minutes means up to 5 minutes
   of writes are at risk at any given moment, by design.
 - **AOF (Append-Only File)** — logs every write operation to a file as it
-  happens (conceptually identical to the write-ahead log from chapter 1
-  of this section, applied to Redis's command stream rather than a
-  relational transaction), replayed in full on restart to reconstruct
+  happens (similar in purpose to the write-ahead log from chapter 1 of
+  this section, but appended after the command has executed rather than
+  before, so it is not strictly "write-ahead"), replayed on restart to
+  reconstruct
   state. Configurable fsync policy (`always`, `everysec`, `no`) directly
   trades durability for write throughput — `always` fsyncs on every write
   (strongest durability, worst latency), `everysec` (the common default)
@@ -121,8 +122,10 @@ Redis offers make genuinely different tradeoffs:
   durable) — precisely chapter 1's `synchronous_commit`-style tradeoff,
   restated as a Redis-specific configuration knob.
 
-Both can be used together (RDB for fast full restores, AOF for finer-
-grained durability since the last snapshot), and it's essential to be
+Both can be used together (RDB snapshots for backups and fast restores,
+AOF for finer-grained durability). With AOF enabled, a restart loads the
+AOF, not the RDB snapshot (since Redis 7 the AOF has its own base snapshot
+file plus incremental files). It's also essential to be
 explicit in an interview that **neither option, even combined, makes
 Redis equivalent to a fully durable ACID relational database** — the
 realistic framing is "Redis persistence bounds how much you can lose on a
@@ -160,7 +163,10 @@ covered in chapter 10.
 Because Redis's atomic operations make implementing a simple lock trivial
 (`SET key value NX PX ttl` — set a key only if it doesn't already exist,
 with an expiration), Redis is commonly reached for as a distributed
-mutual-exclusion mechanism. This is worth treating carefully and
+mutual-exclusion mechanism. The value must be a random token unique to the
+holder, and release must delete the key only if the token still matches
+(an atomic compare-and-delete, typically a Lua script); a plain `DEL` can
+remove a lock that has since expired and been granted to someone else. This is worth treating carefully and
 precisely rather than casually: a lock implemented against a single Redis
 instance is only as safe as that instance's failure behavior — if the
 primary fails after granting a lock but before that grant replicates to a
@@ -174,7 +180,12 @@ distributed systems community (notably a public critique by Martin
 Kleppmann) over whether it provides the safety guarantees its authors
 claim, particularly under clock drift and process pauses (garbage
 collection stalls, for instance) that can cause a client to believe it
-still holds a lock after its lease has actually expired. The Staff-level
+still holds a lock after its lease has actually expired. That pause problem
+is not specific to Redis or to failover: *any* lock that expires, including
+one issued by a consensus-backed service, can be held by two clients. The
+protection is a **fencing token** (a number that increases with each grant,
+which the protected resource checks so it can reject stale holders) or
+idempotency enforced by the resource itself. The Staff-level
 takeaway isn't "Redlock is right" or "Redlock is wrong" — it's knowing
 that this is a genuinely debated, non-trivial correctness question, and
 that using Redis as a distributed lock for anything where a false
@@ -202,8 +213,9 @@ residual loss window. It's also not the right default choice for a
 distributed lock protecting something where a false-positive double-lock
 would cause serious harm (a financial settlement process, for instance) —
 that calls for a purpose-built consensus-backed coordination service
-(section 01 chapter 6) rather than a `SET NX` snippet, unless the tradeoffs
-have been deliberately, explicitly evaluated.
+(section 01 chapter 6) rather than a `SET NX` snippet, combined with
+fencing tokens or idempotency checked by the protected resource, because a
+lease from any service can outlive a paused holder's belief in it.
 
 ## Common Interview Questions
 
@@ -281,4 +293,6 @@ have been deliberately, explicitly evaluated.
 - Redis-based distributed locking is genuinely useful for modest-stakes
   mutual exclusion, but its stronger forms (Redlock) have real, actively
   debated correctness concerns under clock drift and process pauses —
-  worth explicit scrutiny before relying on it for anything high-stakes.
+  worth explicit scrutiny before relying on it for anything high-stakes,
+  where the protected resource should also enforce fencing tokens or
+  idempotency.

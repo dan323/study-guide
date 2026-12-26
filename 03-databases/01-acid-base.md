@@ -127,10 +127,11 @@ what BASE describes doing.
 ### BASE, precisely
 
 BASE is not a rigorous formal specification the way ACID's four letters
-are — it is a looser, descriptive characterization (popularized alongside
-the NoSQL movement, notably by Eric Brewer, the same person behind the CAP
-theorem) of the guarantees systems provide when they deliberately choose
-availability over strict consistency:
+are — it is a looser, descriptive characterization (coined in the late
+1990s by Eric Brewer, the same person behind the CAP theorem, and his
+colleagues, and later popularized by the NoSQL movement) of the guarantees
+systems provide when they deliberately choose availability over strict
+consistency:
 
 - **Basically Available** — the system guarantees availability (in the
   CAP sense, section 01 chapter 4) even during a partition or failure,

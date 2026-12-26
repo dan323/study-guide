@@ -43,9 +43,10 @@ mechanism underlying change-data-capture tools mentioned in section 02
 chapter 5's outbox pattern discussion). Logical replication is more
 flexible (selective table replication, cross-version replication,
 feeding non-database consumers) at the cost of higher overhead per change
-and, typically, weaker ordering/transactional guarantees across
-concurrently replicated tables compared to physical replication's exact
-byte-level fidelity.
+and less than physical replication's exact fidelity: PostgreSQL's built-in
+logical replication applies changes in transactional order, but it does
+not replicate schema changes (DDL) or keep sequence values continuously up
+to date.
 
 <a id="fig-physical-vs-logical-replication"></a>
 **Figure 3.5.1: physical replication ships WAL bytes; logical replication decodes row-level changes**
@@ -65,9 +66,11 @@ flowchart LR
 
 This maps directly onto section 01 chapter 7's synchronous/asynchronous
 distinction: streaming replication can run synchronously (the primary
-waits for a replica's WAL acknowledgment before confirming a commit —
-PostgreSQL's `synchronous_commit` setting controls exactly this) or
-asynchronously (default in most deployments, prioritizing lower write
+waits for a replica's WAL acknowledgment before confirming a commit — in
+PostgreSQL this is enabled by naming standbys in
+`synchronous_standby_names`, and `synchronous_commit` then chooses how far
+the standby must get: `remote_write`, `on`, or `remote_apply`) or
+asynchronously (the default, prioritizing lower write
 latency at the cost of a small window of potential data loss on primary
 failure, precisely chapter 7's tradeoff, now named as a specific,
 configurable setting).
@@ -99,17 +102,18 @@ customer-visible incident.
 
 Section 01 chapter 7 described failover abstractly: detect the leader is
 gone, promote a replica, redirect clients. In a real PostgreSQL
-deployment, this is implemented by tools like Patroni or pg_auto_failover
-sitting on top of a distributed consensus store (etcd, Consul, or
-ZooKeeper — directly, section 01 chapter 6's consensus mechanisms, used
-here specifically to agree on "who is the current primary" without
-split-brain) rather than the database engine handling failover natively —
+deployment, this is implemented by external tools rather than the database
+engine handling failover natively. Patroni sits on top of a distributed
+consensus store (etcd, Consul, or ZooKeeper — directly, section 01 chapter
+6's consensus mechanisms, used here specifically to agree on "who is the
+current primary" without split-brain); pg_auto_failover instead relies on
+a dedicated monitor node to make that decision.
 PostgreSQL itself provides the replication primitives (streaming WAL,
 promotable replicas) but deliberately does not include a built-in
 consensus-based failover manager, leaving that orchestration to purpose-
 built tooling. Being able to name this division of responsibility
-precisely — "the database gives you replication; a separate consensus-
-backed tool gives you safe automatic failover" — is a concrete,
+precisely — "the database gives you replication; a separate failover tool
+gives you safe automatic failover" — is a concrete,
 practical instance of connecting section 01's abstract consensus chapter
 to how production Postgres clusters are actually operated.
 
@@ -175,11 +179,11 @@ flowchart TD
 | Decision | Gains | Costs |
 |---|---|---|
 | Physical (streaming) replication | Exact, low-overhead, simple-to-reason-about replica; ideal for failover and read scaling | All-or-nothing (whole instance); same major version required |
-| Logical replication | Selective, cross-version, can feed non-database consumers (CDC) | Higher per-change overhead; typically weaker cross-table ordering guarantees |
-| Synchronous replication commit | No data loss on primary failure | Added write latency (waits for replica ack) |
+| Logical replication | Selective, cross-version, can feed non-database consumers (CDC) | Higher per-change overhead; DDL and ongoing sequence values are not replicated |
+| Synchronous replication commit | No data loss when failing over to a synchronous standby that has flushed the commit | Added write latency (waits for replica ack) |
 | Single-node table partitioning | Query performance and manageability gains (partition pruning, fast bulk drops) without distributing across machines | Doesn't solve a single-node throughput or storage ceiling |
 | True sharding across instances | Solves single-node throughput/storage ceilings | Resharding cost (mitigated by consistent hashing), cross-shard query/transaction complexity |
-| Consensus-backed failover tooling (Patroni, etc.) | Safe, automatic primary promotion without split-brain | Additional operational component and dependency to run and understand |
+| External failover tooling (Patroni, etc.) | Safe, automatic primary promotion without split-brain | Additional operational component and dependency to run and understand |
 
 ## When you would NOT reach for sharding
 
@@ -230,8 +234,8 @@ abstract partitioning theory.
   what only the other actually supports.
 - Assuming single-node table partitioning solves a throughput or storage
   scaling problem that actually requires true sharding across instances.
-- Believing a relational database provides safe automatic failover
-  natively, without a separate consensus-backed orchestration layer.
+- Believing PostgreSQL provides safe automatic failover natively, without a
+  separate orchestration layer.
 - Reaching for sharding before exhausting simpler options (partitioning,
   read replicas, vertical scaling) that solve the same symptom at lower
   complexity cost.
@@ -242,7 +246,7 @@ abstract partitioning theory.
 - Cannot explain why adding read replicas can cause a user to see stale
   data immediately after their own write.
 - Unaware that automatic failover in most relational database deployments
-  requires an external consensus-backed tool, not a built-in feature.
+  requires an external failover tool, not a built-in feature.
 - Cannot explain how Cassandra unifies partitioning and replication
   through its ring structure.
 
@@ -257,9 +261,9 @@ abstract partitioning theory.
   problem from section 01 chapter 5 in a very concrete, commonly
   encountered form, and is fixed the same way: route the affected reads to
   the primary or to a confirmed-caught-up replica.
-- Safe automatic failover in most relational database deployments is
-  provided by a separate tool built on a distributed consensus store, not
-  by the database engine itself — a direct, real-world application of
+- Safe automatic failover in PostgreSQL deployments is provided by a
+  separate tool, not by the database engine itself; Patroni, built on a
+  distributed consensus store, is a direct, real-world application of
   section 01 chapter 6's consensus mechanics.
 - Single-node table partitioning improves query performance and
   manageability but does not distribute data across machines; true

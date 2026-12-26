@@ -107,12 +107,17 @@ into MongoDB itself — a notable contrast with PostgreSQL, chapter 6 of
 this section, which relies on external tooling like Patroni for the
 equivalent capability).
 
+Although replication itself is asynchronous, since MongoDB 5.0 the default
+write concern is normally `"majority"`, so a default write waits for a
+majority before being acknowledged (some deployments with arbiters still
+default to `w: 1`).
+
 **Write concern** and **read concern** are MongoDB's explicit, per-
 operation knobs for the exact tradeoffs covered generally in section 01
 chapter 4 (PACELC) and chapter 7 (replication):
 
 - `writeConcern: { w: 1 }` acknowledges a write once the primary has
-  applied it — lowest latency, risk of loss if the primary fails before
+  applied it — lower latency, risk of loss if the primary fails before
   replicating.
 - `writeConcern: { w: "majority" }` waits for acknowledgment from a
   majority of the replica set — directly, section 01 chapter 6's quorum
