@@ -51,7 +51,7 @@ sequenceDiagram
     else cache miss
         App->>DB: read value
         DB-->>App: value
-        App->>Cache: SET key = value
+        App->>Cache: SET key = value (with TTL)
     end
 
     Note over App,DB: On write:
@@ -64,7 +64,13 @@ forgiving: the cache is purely a derived, disposable optimization layer —
 if it's ever lost entirely (a Redis restart, section 03 chapter 7's
 persistence caveats), the application functions correctly, just slower
 until the cache repopulates from subsequent reads, because the database
-remains the sole, always-correct source of truth. Its weakness is that
+remains the sole, always-correct source of truth. The cache itself can
+still go stale: a read that misses, fetches the old value, and is delayed
+can `SET` it *after* a concurrent write has already issued its `DEL`,
+leaving the old value cached. Always set a TTL as a backstop, and where
+that staleness window matters use versioned writes or leases (the cache
+accepts a fill only if no invalidation arrived since the miss). Cache-aside's
+other weakness is that
 the first request for any given key always pays the full datastore read
 cost (a cache miss), and popular keys that expire can cause a **thundering
 herd** — many concurrent requests for the same now-expired key all miss
@@ -80,9 +86,11 @@ the exact same instant.
 
 Every write goes through the cache, which synchronously writes to the
 underlying datastore *before* acknowledging the write — the cache and the
-datastore are updated together, atomically from the application's
-perspective, so the cache is never stale relative to a write that's
-already been acknowledged.
+datastore are updated synchronously, though not atomically, so when both
+steps succeed the cache is not stale relative to an acknowledged write. A
+failure or timeout between the two, concurrent writers, or a write that
+bypasses the cache can still make them diverge; on a failed or ambiguous
+write, invalidate the key.
 
 <a id="fig-write-through-sequence"></a>
 **Figure 5.4.2: write-through sequence with synchronous cache-and-DB update**
@@ -99,8 +107,9 @@ sequenceDiagram
     Cache-->>App: ack (cache and DB both updated)
 ```
 
-This guarantees the cache is always consistent with the datastore for any
-already-acknowledged write, directly trading away some of cache-aside's
+This keeps the cache consistent with the datastore for acknowledged writes
+that go through it (subject to the failure cases above), directly trading
+away some of cache-aside's
 performance benefit (every write now pays the full underlying datastore
 write latency, since the cache write and datastore write are coupled) in
 exchange for that consistency guarantee — a direct, explicit instance of
@@ -156,10 +165,10 @@ BASE, now applied specifically to the choice of caching strategy.
 | | Cache-aside | Write-through | Write-back |
 |---|---|---|---|
 | Write latency | N/A directly (writes bypass the cache) | Higher — waits on both cache and datastore | Lowest — only waits on the cache |
-| Read-after-write consistency | Depends on invalidation being correct and prompt | Always consistent for acknowledged writes | Cache is authoritative; datastore may lag |
+| Read-after-write consistency | Depends on invalidation being correct and prompt; a concurrent miss can re-cache the old value | Consistent for acknowledged writes through the cache, barring partial failures and concurrent writers | Cache is authoritative; datastore may lag |
 | Data loss risk on cache failure | None — datastore is always authoritative | None — datastore is updated synchronously | Real — un-flushed dirty writes are lost |
 | First-read cost | Always pays a cache miss for a never-read key | Same, unless write-through also populates proactively | N/A — cache is authoritative for written keys |
-| Best fit | General-purpose read-heavy workloads | Data needing strong read-after-write consistency without a fully synchronous datastore write from the client's perspective | High write-volume, latency-sensitive data tolerant of a bounded loss window |
+| Best fit | General-purpose read-heavy workloads | Data needing fresh reads after writes, where the added write latency is acceptable | High write-volume, latency-sensitive data tolerant of a bounded loss window |
 
 ### Cache invalidation, and why it's a genuinely hard problem
 
@@ -200,7 +209,7 @@ familiar from earlier chapters:
 | Decision | Gains | Costs |
 |---|---|---|
 | Cache-aside | Simple, cache loss is fully recoverable, database always authoritative | First-read cache miss cost; thundering herd risk on popular expiring keys |
-| Write-through | Strong read-after-write consistency | Every write pays both cache and datastore latency |
+| Write-through | Read-after-write consistency for writes through the cache | Every write pays both cache and datastore latency |
 | Write-back | Lowest write latency, reduced datastore write load via batching | Real data-loss risk on cache failure before flush |
 | TTL-based invalidation | Simple, no explicit invalidation logic needed | Freshness capped at TTL regardless of actual change timing |
 | Event-driven invalidation | Centralized, reliable, doesn't depend on every write path remembering to invalidate | Requires a durable event/CDC pipeline already in place |
@@ -271,8 +280,8 @@ consistency or latency requirement, not defaults reached for out of habit.
   the datastore as the sole always-correct source of truth — the safest,
   most common default, at the cost of first-read misses and thundering
   herd risk on popular expiring keys.
-- Write-through keeps the cache always consistent with the datastore by
-  writing to both synchronously, trading write latency for read-after-
+- Write-through keeps the cache in step with the datastore by writing to
+  both synchronously (not atomically), trading write latency for read-after-
   write correctness — a direct application of PACELC's latency-vs-
   consistency tradeoff to a cache layer.
 - Write-back acknowledges writes from the cache alone and flushes to the

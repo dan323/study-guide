@@ -206,7 +206,8 @@ worth knowing its major pieces concretely rather than only knowing they
 exist:
 
 - **`ExecutorService` and thread pools** — rather than manually creating
-  and managing `Thread` objects (expensive to create, and unbounded
+  and managing `Thread` objects (platform threads are expensive to create,
+  and unbounded
   thread creation under load is itself a resource-exhaustion failure
   mode), an `ExecutorService` manages a pool of reusable worker threads
   and a work queue, directly analogous to section 02's competing-consumers
@@ -219,7 +220,12 @@ exist:
   pool's tasks call into — the correct sizing depends on whether the work
   is CPU-bound (roughly, number of cores) or I/O-bound (potentially far
   more threads than cores, since most of each thread's time is spent
-  blocked waiting on I/O rather than consuming CPU).
+  blocked waiting on I/O rather than consuming CPU). That sizing advice is
+  for platform threads. Since Java 21, **virtual threads** are cheap enough
+  to create one per blocking task
+  (`Executors.newVirtualThreadPerTaskExecutor()`) and should not be pooled;
+  protect a downstream dependency with a `Semaphore` or its connection pool
+  rather than with a thread-pool size.
 - **`ConcurrentHashMap`** — a hash map supporting safe concurrent
   access without external locking, achieving much higher throughput
   under contention than a `synchronized`-wrapped `HashMap` would, by
@@ -259,7 +265,7 @@ instance, or a `SimpleDateFormat` instance, which is famously not
 thread-safe to share, but is safe and efficient to keep one-per-thread).
 
 The concrete, common operational hazard: in a **pooled-thread** execution
-model (which is the norm — thread pools, per above, reuse threads across
+model (the norm with platform threads — thread pools, per above, reuse threads across
 many tasks rather than creating a new thread per task), a `ThreadLocal`
 value set during one task's execution **persists on that thread** after
 the task completes, because the thread itself isn't destroyed — it's

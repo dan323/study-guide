@@ -139,9 +139,10 @@ PostgreSQL (chapter 6) or MongoDB (chapter 9) target: individual row
 updates and deletes are comparatively expensive and, in older ClickHouse
 versions, were explicitly discouraged or unsupported in the way a
 relational database supports them casually and frequently (modern
-ClickHouse supports mutations, but they are implemented as asynchronous,
-background rewrite operations rather than fast, synchronous in-place
-updates) — fetching or modifying one specific row by primary key means
+ClickHouse supports mutations, implemented as asynchronous background
+rewrites, and also lightweight `DELETE` and `UPDATE` statements that
+record changes for later merging, but neither is a fast in-place update of
+the OLTP kind) — fetching or modifying one specific row by primary key means
 reconstructing that row from multiple separate column stores and
 potentially rewriting entire data parts, the exact inverse of the
 column-store's strength. There is also no support for the kind of
@@ -158,6 +159,13 @@ CDC/outbox mechanisms covered in chapter 5 of this section and section 02
 chapter 5 — specifically to serve analytical, aggregate queries over that
 same data at a scale and speed the OLTP system was never designed to
 provide.
+
+A CDC stream is not append-only: it carries updates and deletes. Inserting
+those events naively leaves several versions of each row and produces wrong
+aggregates, so the pipeline typically uses a `ReplacingMergeTree` (or
+collapsing) table and deduplicates at query time, since merges happen in
+the background at no guaranteed moment. It should also insert in batches:
+row-by-row inserts create too many small parts.
 
 <a id="fig-oltp-clickhouse-cdc-pipeline"></a>
 **Figure 3.11.2: an OLTP database feeding ClickHouse via a CDC/event pipeline for analytics**

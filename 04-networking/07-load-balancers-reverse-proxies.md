@@ -209,12 +209,18 @@ systems concept.
 
 If the actual requirement is simply distributing raw TCP/UDP connections
 across a homogeneous pool of backends with no need for content-aware
-routing (a non-HTTP protocol, or a simple, uniform HTTP service with no
-routing logic needed), introducing an L7 load balancer's additional
-per-request parsing overhead buys nothing over a simpler, faster L4
-approach. Reach for L7 specifically once content-based routing, TLS
-termination centralization, or application-aware health checking are
-genuine requirements the traffic pattern actually needs.
+routing (a non-HTTP protocol, or a simple, uniform HTTP service with
+short-lived connections and no routing logic needed), introducing an L7
+load balancer's additional per-request parsing overhead buys nothing over
+a simpler, faster L4 approach. This does not hold for long-lived
+connections that carry many requests (HTTP/2, gRPC from chapter 4, long
+keep-alive): L4 balances connections, not requests, so a few busy
+connections can pile onto one backend while newly added instances sit
+idle. Balancing those per request needs L7 or client-side load balancing;
+capping connection age only limits how long an imbalance lasts. Reach for
+L7 once per-request balancing, content-based routing, TLS termination
+centralization, or application-aware health checking are genuine
+requirements the traffic pattern actually needs.
 
 ## Common Interview Questions
 

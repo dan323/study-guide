@@ -26,10 +26,10 @@ consumers, and what happens when a consumer is slow or dies mid-processing.
 ## Intuition
 
 A **queue** is a physical mail slot at a post office: a letter dropped in
-is picked up by exactly one carrier and delivered once; once picked up, it
-is gone from the slot. Multiple carriers can pull letters from the same
-slot to parallelize deliveries, but each specific letter goes to exactly
-one carrier.
+is picked up by one carrier; once that carrier confirms delivery, it is
+gone for good (if the carrier gives up first, it goes back in the slot).
+Multiple carriers can pull letters from the same slot to parallelize
+deliveries, but each specific letter is with only one carrier at a time.
 
 A **pub/sub topic** is a bulletin board: someone pins a notice, and every
 person who's subscribed to that board gets to read it. The notice isn't
@@ -69,7 +69,9 @@ flowchart LR
 ```
 
 Once a message is delivered to (and acknowledged by) one consumer, it is
-removed from the queue — no other consumer will ever see it. This model
+removed from the queue — no other consumer will ever see it. If the consumer
+fails before acknowledging, the message is delivered again, so delivery is
+at-least-once (chapter 3 of this section). This model
 maps naturally onto **work distribution**: you don't want ten workers each
 resizing the same image; you want the ten images in the queue distributed
 one-each across ten workers.
@@ -79,8 +81,9 @@ Because a message disappears once consumed, a queue has no concept of
 system's messaging layer (whatever durable side-effect the consumer
 produced is the only remaining record). This is a deliberate design point,
 not a limitation to work around: queues are for units of work meant to be
-consumed exactly once by exactly one worker, not for broadcasting state
-changes to multiple independent interested parties.
+handled by one worker at a time (at-least-once, so consumers must tolerate
+redelivery), not for broadcasting state changes to multiple independent
+interested parties.
 
 ### Pub/sub: broadcast to independent subscribers
 
@@ -172,7 +175,7 @@ features."
 | Core model | Log-structured, pull-based, durable and replayable | Traditional broker, push-based queues with flexible routing (exchanges) | Managed, point-to-point queue (standard or FIFO) |
 | Message retention after consumption | Retained per configured policy (time/size), independent of consumption | Removed once acknowledged (unless configured otherwise) | Removed once acknowledged (deleted from queue) |
 | Consumer model | Consumer groups pull and track their own offsets; multiple groups can read independently at different speeds | Competing consumers per queue; routing via exchanges (direct, topic, fanout) to distribute to multiple queues | Competing consumers; fan-out requires pairing with a separate pub/sub service (e.g., a topic-based notification service) upstream |
-| Ordering | Guaranteed per-partition (see chapter 3 of this section) | Guaranteed per-queue in simple cases; complex routing can break strict ordering | FIFO queues guarantee per-group ordering; standard queues do not guarantee order |
+| Ordering | Guaranteed per-partition (see chapter 3 of this section) | FIFO per queue on first delivery; competing consumers and requeued redeliveries can reorder processing | FIFO queues guarantee per-group ordering; standard queues do not guarantee order |
 | Typical use case | High-throughput event streaming, event sourcing, log aggregation, systems needing replay | Complex routing logic, RPC-style messaging, priority queues, moderate throughput task queues | Simple, fully managed queueing without operating your own broker infrastructure |
 | Operational model | Self-hosted or managed service; requires understanding partitions/replication | Self-hosted or managed service; simpler mental model, less throughput headroom than Kafka at extreme scale | Fully managed, minimal operational burden, throughput/latency tradeoffs fixed by the provider |
 
@@ -200,7 +203,9 @@ operational complexity buys you replay capability you don't need.
 - **Consumer**: a client reading messages from a topic (or queue). In
   log-structured brokers, consumers are typically organized into
   **consumer groups**: each partition within a topic is assigned to
-  exactly one consumer within a given group, so the group as a whole
+  exactly one consumer within a given consumer group — Kafka 4.2
+  share groups are the exception, letting several consumers share a
+  partition at the cost of its ordering — so the group as a whole
   processes the full topic in parallel, while a *different* consumer group
   independently gets its own full copy of the stream (chapter 2 of this
   section covers this mechanism precisely).
@@ -217,8 +222,8 @@ operational complexity buys you replay capability you don't need.
 
 Kafka (or an equivalent log-structured broker) is not a universal
 replacement for a task queue. If your actual requirement is "distribute
-independent background jobs across a worker pool, each processed exactly
-once, no replay needed, no multiple independent consumer types" — a
+independent background jobs across a worker pool, each handled by one worker
+(and safe to repeat on redelivery), no replay needed, no multiple independent consumer types" — a
 traditional queue is simpler to operate, has a smaller learning curve, and
 avoids the offset-management burden that log-structured brokers put on
 every consumer. Reaching for Kafka by default because "it's what large

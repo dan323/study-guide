@@ -145,8 +145,8 @@ Two mechanisms mitigate this:
   of false positives) — letting a read skip SSTables that provably don't
   contain the key, without needing to actually read them from disk. This
   is precisely the same probabilistic-membership data structure covered
-  in depth in the system design chapters on caching and rate limiting;
-  here it's applied to skip unnecessary SSTable reads specifically.
+  in depth in section 05, chapter 5 (Bloom Filters); here it's applied to
+  skip unnecessary SSTable reads specifically.
 - **Compaction** — a background process that periodically merges multiple
   SSTables into fewer, larger ones, discarding obsolete versions of
   updated keys and applying tombstones (physically removing deleted data

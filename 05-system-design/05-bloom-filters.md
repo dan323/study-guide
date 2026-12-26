@@ -111,8 +111,9 @@ one bit per position).
   don't exist at all (a common pattern for defending against **cache
   penetration**: repeated requests for a nonexistent key that would
   otherwise always miss the cache and hit the database every single
-  time, since a nonexistent key can never be usefully cached as "present"
-  — a bloom filter of all valid keys lets these requests be rejected
+  time, unless "not found" results are cached too (negative caching with a
+  short TTL), which handles repeats of the same key but not a flood of
+  distinct random ones — a bloom filter of all valid keys lets these requests be rejected
   before ever reaching the database, cheaply and with certainty).
 - **Rate limiting and deduplication (chapter 6 of this section, and
   section 02 chapter 3's idempotency discussion)** — checking "have I
@@ -156,10 +157,11 @@ sequenceDiagram
 ```
 
 This defends specifically against a pattern that plain caching (chapter 4
-of this section) cannot defend against on its own: an attacker (or a bug)
-repeatedly requesting IDs that don't exist at all bypasses the cache
-entirely every time (since there's never a valid cached value to serve),
-hitting the database on every single request — a bloom filter of all
+of this section) handles poorly on its own: an attacker (or a bug)
+requesting many different IDs that don't exist at all misses the cache
+every time (there is no cached value to serve, and caching "not found"
+only helps when the same ID repeats), hitting the database on every
+request — a bloom filter of all
 genuinely valid IDs intercepts this traffic before it ever reaches the
 cache or database layer, at negligible memory cost relative to storing
 the full dataset.

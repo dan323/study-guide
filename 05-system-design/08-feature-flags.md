@@ -20,7 +20,7 @@ where customers can buy it. A feature flag is the switch that controls
 whether a given appliance, already sitting in the warehouse, is currently
 on the sales floor or not — and critically, moving it onto the floor (or
 pulling it back off, the instant a defect is discovered) doesn't require
-another shipment from the factory; it's an instant, local decision made
+another shipment from the factory; it's a quick, local decision made
 at the store, completely decoupled from the shipping schedule.
 
 ## Deep explanation
@@ -54,8 +54,9 @@ not merely a convenience: code can be deployed to production, exercising
 real infrastructure and real deployment pipelines, while remaining
 entirely inert (flag off) until deliberately enabled — and if a deployed
 feature turns out to be broken once enabled, disabling it is an
-**instantaneous, code-deployment-free operation** (flipping a remote
-configuration value), dramatically faster than the alternative of
+**code-deployment-free operation** (flipping a remote configuration value,
+effective within seconds or one refresh interval, as described below),
+dramatically faster than the alternative of
 rolling back an entire deployment (which, per the next chapter's
 deployment strategies, itself takes real time and carries its own risk).
 
@@ -158,7 +159,7 @@ unbounded growth in testing surface area and code complexity.
 
 | Decision | Gains | Costs |
 |---|---|---|
-| Decoupling deploy from release via flags | Instant, deploy-free rollback of a broken feature; safer, staged rollouts | Every flag adds a conditional code path that must be reasoned about and eventually removed |
+| Decoupling deploy from release via flags | Fast, deploy-free rollback of a broken feature; safer, staged rollouts | Every flag adds a conditional code path that must be reasoned about and eventually removed |
 | Synchronous flag evaluation service | Freshest possible flag state on every request | Added latency and a new dependency whose own availability now gates flagged code paths |
 | Locally cached flag configuration | No added per-request latency or dependency; resilient to evaluation service outages | Flag changes propagate with a delay (bounded by the refresh interval) |
 | Percentage-based staged rollout | Catches real-world problems before full exposure, without needing a new deploy per stage | Requires deliberate monitoring during each rollout stage to actually catch issues |
@@ -174,7 +175,7 @@ fast, reliable deployment pipeline, simply deploying the change directly
 Reach for a feature flag specifically when a change carries genuine risk
 (a significant behavioral change, an unproven new dependency, a change
 whose real-world impact is hard to predict) where the ability to
-instantly disable without a redeploy, or to stage exposure gradually, is
+quickly disable without a redeploy, or to stage exposure gradually, is
 worth the added complexity — not as a default wrapper around every change
 regardless of risk.
 
@@ -231,7 +232,7 @@ regardless of risk.
 ## Key Takeaways
 
 - Feature flags decouple deploying code from releasing a feature to
-  users, enabling instant, deploy-free rollback and staged, risk-managed
+  users, enabling fast, deploy-free rollback and staged, risk-managed
   exposure — a fundamentally different and complementary capability to
   the deployment strategies covered in the next chapter.
 - Different flag types (release, experiment, ops, permission) serve

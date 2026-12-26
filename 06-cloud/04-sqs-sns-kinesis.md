@@ -99,9 +99,11 @@ endpoints, email, SMS, mobile push, Lambda, or an SQS queue) — the same
 broadcast-to-independent-subscribers model section 02 chapter 1
 describes for pub/sub generally, including its stated limitation: SNS
 on its own is **transient**. If a subscriber's endpoint is unreachable
-and SNS's own retry policy for that subscription is exhausted, that
-subscriber simply never receives the message — there is no durable
-buffer holding it for later.
+and SNS's own retry policy for that subscription is exhausted, SNS
+discards the message unless the subscription has a dead-letter queue.
+The retry window depends heavily on the protocol: SQS and Lambda
+subscriptions are retried for days, while an HTTP/S endpoint gets only 3
+retries by default.
 
 This is precisely why the single most common real-world SNS
 architecture is not "SNS alone" but **SNS fanning out to a dedicated SQS
@@ -133,6 +135,10 @@ needing a log-structured broker — the right choice when what's needed is
 fan-out to a known, relatively small set of downstream *services* rather
 than a durably replayable *stream* new consumers might read from
 arbitrary points in history.
+
+The buffer is not indefinite. SQS keeps a message for 4 days by default
+and 14 days at most, then deletes it, so set the retention period to
+cover the longest outage you intend to survive.
 
 ### Kinesis Data Streams: shards as explicitly provisioned partitions
 
@@ -204,7 +210,7 @@ more expensive slice per consumer.
 |---|---|---|
 | SQS standard over FIFO | Effectively unlimited throughput | Best-effort ordering only, possible rare duplicate delivery beyond redelivery |
 | SQS FIFO over standard | Strict per-group ordering, deduplication | Materially lower throughput ceiling per queue |
-| SNS alone | Simplest fan-out, lowest latency, no extra infrastructure | Transient — an unreachable subscriber past its retry window loses the message permanently |
+| SNS alone | Simplest fan-out, lowest latency, no extra infrastructure | Transient — past the retry window the message is lost unless the subscription has a dead-letter queue |
 | SNS + SQS fan-out | Durable, retryable, independently-paced buffer per subscriber | An SQS queue (and DLQ) to provision and monitor per subscriber |
 | Kinesis provisioned mode | Predictable cost, full control over shard count | Manual resharding required to scale; a real operational task |
 | Kinesis on-demand mode | No manual shard management | Higher per-unit cost, less direct control over capacity |
@@ -256,8 +262,8 @@ requirement doesn't call for it.
 ## Common Mistakes
 
 - Building SNS subscribers as if delivery were durable, without
-  accounting for SNS's own transient, retry-then-drop behavior when a
-  subscriber is unreachable.
+  accounting for SNS's own transient, retry-then-drop behavior (absent
+  a subscription dead-letter queue) when a subscriber is unreachable.
 - Writing non-idempotent SQS consumers, assuming a message will only
   ever be delivered exactly once.
 - Confusing SQS FIFO's per-message-group ordering with strict ordering

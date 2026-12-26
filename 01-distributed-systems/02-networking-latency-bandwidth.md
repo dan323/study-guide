@@ -224,8 +224,9 @@ is one of the most consequential findings in production distributed systems
 engineering: *fan-out makes tail latency the dominant latency, not the
 exception.* The standard mitigations — hedged requests (send a duplicate
 request to a second replica if the first hasn't responded within some
-threshold, and take whichever returns first), tied requests (cancel the
-loser once a winner responds, to avoid wasting resources), and setting
+threshold, and take whichever returns first), tied requests (send to two
+replicas at once, each copy naming the other, so that whichever starts
+executing first cancels its peer's still-queued copy), and setting
 aggressive per-hop timeouts with strict deadline propagation — exist
 specifically because averaging or even p50/p95 thinking badly
 under-describes fan-out systems.
@@ -246,18 +247,21 @@ sequenceDiagram
     B-->>C: response (first to return)
     A--)C: late response - discarded
     Note over C,B: Tied request
-    C->>A: request (tied)
-    C->>B: request (tied), sent immediately, not after a delay
-    B-->>C: response (first to return)
-    C->>A: cancel - avoid wasted work
+    C->>A: request (tied to B)
+    C->>B: request (tied to A), sent immediately, not after a delay
+    Note over B: B starts executing first
+    B->>A: cancel - drop your queued copy
+    B-->>C: response
 ```
 
-The distinction that matters operationally: a hedge fires *after* waiting a
-bit, so the first replica has already done some work that's likely wasted
-once the hedge wins — a tied request avoids that by racing both from the
-start and cancelling the loser immediately, at the cost of unconditionally
-doubling load on every request rather than only the slow ones. A minimal
-hedging implementation, to make the mechanism concrete:
+The distinction that matters operationally: a hedge fires only *after*
+waiting a bit, so it adds load just for the slow requests, but the first
+replica's work is wasted once the hedge wins. A tied request queues on both
+replicas from the start, and the replicas cancel each other when one of them
+starts executing, so duplicate execution is rare (both can start within the
+time the cancel message takes to arrive) — at the cost of every replica
+having to support that cross-server cancellation. A minimal hedging
+implementation, to make the mechanism concrete:
 
 <a id="fig-go-hedged-request"></a>
 **Example 1.2.2: Go — a hedged-request implementation racing a backup call after a delay threshold**
@@ -293,6 +297,9 @@ func hedgedGet(
     }
 
     r := <-results // whichever of primary/backup returns first now
+    if r.err != nil {
+        r = <-results // that one failed; the other may still succeed
+    }
     return r.resp, r.err
 }
 ```
@@ -309,10 +316,7 @@ The practical governing relationship for how fast you can move a given
 amount of data:
 
 ```
-transfer_time ≈ max(
-    data_size / bandwidth,                 -- bandwidth-bound floor
-    (data_size / BDP) × RTT                -- if window sizing limits you to less than full bandwidth
-)
+transfer_time ≈ data_size / min(bandwidth, window / RTT)
 ```
 
 This is why large data transfers between regions benefit from **parallel
@@ -332,9 +336,11 @@ and retransmitting. The cost of a lost packet is not just "resend it" — it's
 another RTT (or more, depending on the congestion control algorithm's
 response) to confirm it arrived." On a low-latency LAN link (RTT ~0.1ms),
 this is nearly free. On a high-latency WAN link (RTT ~150ms), a single lost
-packet costs 150-300ms — and TCP congestion control (whether classic Reno,
-CUBIC, or BBR) additionally *reduces its sending rate* in response to
-detected loss, on the assumption that loss usually signals congestion. This
+packet costs 150-300ms — and loss-based congestion control (classic Reno,
+CUBIC) additionally *reduces its sending rate* in response to detected loss,
+on the assumption that loss usually signals congestion. (BBR instead models
+the path's bandwidth and RTT: BBRv1 does not treat loss as a congestion
+signal, and later versions react to it only partly.) This
 means **the same percentage packet loss degrades throughput far more
 severely on high-latency links than on low-latency ones** — a fact that
 directly explains why intercontinental links "feel" disproportionately bad
@@ -369,7 +375,7 @@ sequenceDiagram
     S->>C: HTTP 200 + body
     Note over C,S: Request/response: 1 RTT + processing (~95ms)
 
-    Note over C,S: Total first byte: ~255ms<br/>Of which propagation delay is only<br/>~240ms and setup is unavoidable<br/>unless the connection is reused.
+    Note over C,S: Total first byte: ~255ms<br/>~240ms of it is propagation (3 RTTs).<br/>2 of those RTTs are connection setup,<br/>avoidable by reusing the connection.
 ```
 
 This is precisely why connection reuse (keep-alive), TLS session
@@ -382,7 +388,7 @@ between "acceptable" and "unusable" over a WAN.
 
 | Decision | Reduces | Costs | When it's worth it |
 |---|---|---|---|
-| Deploy replicas closer to users (multi-region) | Propagation latency for reads/writes local to that region | Operational complexity, data consistency tradeoffs across regions (see CAP/PACELC, next chapter) | User-facing latency-sensitive paths with a global user base |
+| Deploy replicas closer to users (multi-region) | Propagation latency for reads/writes local to that region | Operational complexity, data consistency tradeoffs across regions (see CAP/PACELC, chapter 4) | User-facing latency-sensitive paths with a global user base |
 | Increase TCP/application window size to match BDP | Under-utilization of high-bandwidth long-distance links | Memory buffer cost on both ends; more data in flight if a retransmit is needed | Bulk transfer over long-haul WAN links |
 | Hedged/tied requests | Tail latency from fan-out | Extra load on downstream services (duplicate requests) | High fan-out systems where p99 dominates user experience |
 | Connection pooling / keep-alive | Repeated handshake RTTs | Idle connections consume server-side resources (file descriptors, memory) | Any service making repeated calls to the same downstream |
@@ -464,16 +470,17 @@ not zero-cost defaults.
 - The bandwidth-delay product determines how much data can be in flight at
   once, and undersized windows silently waste available bandwidth on
   high-latency links.
-- Real-world request latency is dominated by connection setup (TCP + TLS
-  handshakes) and queuing delay under load far more than by the propagation
-  delay itself, especially for small, frequent requests.
+- Real-world request latency is often dominated by the extra round trips of
+  connection setup (TCP + TLS handshakes) and by queuing delay under load,
+  far more than by the single request/response round trip itself,
+  especially for small, frequent requests.
 - Fan-out amplifies tail latency: a request touching many downstream
   dependencies is gated by the slowest of them, so p99-of-one becomes
   p50-of-many. This is why tail latency, not average latency, is the
   Staff-level metric that matters for fan-out-heavy architectures.
 - Packet loss costs disproportionately more on high-latency links, because
-  retransmission cost scales with RTT and congestion control reacts to loss
-  by reducing throughput.
+  retransmission cost scales with RTT and loss-based congestion control
+  reacts to loss by reducing throughput.
 - No amount of software engineering removes the speed-of-light floor for a
   given distance — the only real levers are moving data/computation closer
   to where it's needed, or relaxing the requirement that made the distance

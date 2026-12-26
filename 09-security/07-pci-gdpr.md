@@ -43,7 +43,9 @@ after authorization.
 
 ### GDPR: rights over personal data
 
-It applies to personal data of people in the EU, broadly defined — an IP
+It applies to organizations established in the EU, wherever their users
+are, and to others that offer goods or services to people in the EU or
+monitor their behaviour there. Personal data is broadly defined — an IP
 address or internal user ID can qualify. Engineering consequences:
 
 | Principle or right | What the system needs |
@@ -53,9 +55,16 @@ address or internal user ID can qualify. Engineering consequences:
 | Access and portability | Find and export one person's data |
 | Erasure | Delete across stores, within about a month |
 | Storage limitation | Automatic retention expiry |
-| Breach notification | Detect and report, 72 hours to the authority |
+| Breach notification | Detect and assess quickly (see below) |
 
 Erasure has lawful exceptions, such as records that must be kept for tax.
+The requester must be told what was done, normally within one month; if the
+period is extended, they must be told that, and why, within the month.
+
+A breach must be reported to the supervisory authority within 72 hours of
+becoming aware of it, unless it is unlikely to put people at risk. If the
+risk to them is high, the affected people must also be told without undue
+delay. A processor must tell the controller without undue delay.
 
 ### Designing for erasure
 
@@ -124,5 +133,5 @@ apply the strictest controls to data that is not personal or regulated.
 ## Key Takeaways
 
 - Collect less and concentrate what you collect.
-- Tokenize to stay out of card scope.
+- Tokenize to reduce card scope; it does not remove it.
 - Erasure and retention are features to design early.

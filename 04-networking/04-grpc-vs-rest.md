@@ -76,6 +76,8 @@ runtime-checked, informally-documented one.
 **Example 4.4.1: Protobuf — a `.proto` service definition generating typed client/server code**
 
 ```protobuf
+syntax = "proto3";
+
 service OrderService {
   rpc GetOrder(GetOrderRequest) returns (Order);
   rpc StreamOrderUpdates(GetOrderRequest) returns (stream OrderUpdate);
@@ -89,6 +91,11 @@ message Order {
   string order_id = 1;
   string status = 2;
   double total = 3;
+}
+
+message OrderUpdate {
+  string order_id = 1;
+  string status = 2;
 }
 ```
 

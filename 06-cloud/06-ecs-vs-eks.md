@@ -65,16 +65,19 @@ flowchart TD
 
 ### Launch types: EC2 vs. Fargate
 
-Tasks run on one of two **launch types**. The **EC2 launch type**
-schedules tasks onto a fleet of EC2 instances you provision and manage
-yourself (running the ECS agent) — you pay for and operate that
-capacity whether or not tasks fully pack it, the same always-on
-economics section 06 chapter 3 contrasts with Lambda. The **Fargate**
-launch type removes the instance layer entirely: you specify CPU and
-memory per task, and AWS runs it on infrastructure you never see or
-manage, billed per task's actual vCPU and memory consumption — directly
-the same pay-for-what-you-use model Lambda applies to functions, applied
-here to containers instead.
+Tasks mostly run on one of two **launch types** (ECS also offers Managed
+Instances, where AWS operates the EC2 instances for you, and ECS
+Anywhere, an external launch type for your own on-prem servers). The
+**EC2 launch type** schedules tasks onto a fleet of EC2 instances you
+provision and manage yourself (running the ECS agent) — you pay for and
+operate that capacity whether or not tasks fully pack it, the same
+always-on economics section 06 chapter 3 contrasts with Lambda. The
+**Fargate** launch type removes the instance layer entirely: you specify
+CPU and memory per task, and AWS runs it on infrastructure you never see
+or manage, billed for the vCPU and memory you request, for as long as
+the task runs, whether or not it uses them. You stop paying for unused
+instance space, not for an idle or oversized task, which is not the
+pay-only-while-invoked model Lambda applies to functions.
 
 ### EKS: a managed control plane for standard Kubernetes
 
@@ -113,12 +116,14 @@ EKS, GKE, AKS, on-prem, or a laptop's local cluster, which genuinely
 matters for an organization with multi-cloud or hybrid requirements, or
 one that wants to draw on Kubernetes's much larger talent pool and
 ecosystem (Helm charts, operators, service meshes, a huge body of
-existing tooling). ECS's task definitions and API are AWS-proprietary
-and meaningless outside AWS — but in exchange, the mental model is
-dramatically simpler: no control plane to reason about or upgrade, no
-CNI or in-cluster networking choices to make, no third-party controllers
-to keep patched, and tighter native integration with ALB, IAM, and
-CloudWatch without needing add-on controllers to bridge the gap.
+existing tooling). ECS's task definitions and API are AWS-proprietary:
+ECS Anywhere can run tasks on your own servers (without ECS service load
+balancing), but nothing carries over to another cloud — and in exchange,
+the mental model is dramatically simpler: no control plane to reason
+about or upgrade, no CNI or in-cluster networking choices to make, no
+third-party controllers to keep patched, and tighter native integration
+with ALB, IAM, and CloudWatch without needing add-on controllers to
+bridge the gap.
 
 This is the same "how much of this sophistication does the workload
 actually need" question this section has returned to repeatedly — least
@@ -130,10 +135,10 @@ itself.
 
 | Decision | Gains | Costs |
 |---|---|---|
-| ECS | Simpler mental model, tighter native AWS integration, no control plane to manage | AWS-proprietary; no portability to another cloud or on-prem; smaller ecosystem |
+| ECS | Simpler mental model, tighter native AWS integration, no control plane to manage | AWS-proprietary; no portability to another cloud (on-prem only via ECS Anywhere); smaller ecosystem |
 | EKS | Portable, vendor-neutral API; access to Kubernetes's ecosystem and talent pool | Considerably larger operational surface (cluster upgrades, networking, add-ons) even with a managed control plane |
 | EC2 launch type (ECS) / self-managed or managed nodes (EKS) | Full control over instance type/placement; can be more cost-efficient at steady, well-packed utilization | Pay for provisioned capacity regardless of utilization; capacity management is your responsibility |
-| Fargate (ECS or EKS) | No servers to manage or patch; pay only for actual task resource usage | Higher per-unit compute cost than well-utilized self-managed capacity; less low-level control |
+| Fargate (ECS or EKS) | No servers to manage or patch; pay for requested task resources, not for spare instance capacity | Higher per-unit compute cost than well-utilized self-managed capacity; less low-level control |
 
 ## When you would NOT reach for EKS
 
@@ -207,8 +212,9 @@ actually using.
   with access to its much larger ecosystem, at the cost of a
   meaningfully larger operational surface even with a managed control
   plane.
-- Fargate (available under both ECS and EKS) applies Lambda's
-  pay-for-what-you-use economics to containers; EC2-backed capacity
+- Fargate (available under both ECS and EKS) removes the instance layer
+  and bills the vCPU and memory each task or Pod requests while it runs;
+  EC2-backed capacity
   (self-managed or managed node groups) is provisioned and billed
   regardless of utilization.
 - An ECS task and a Kubernetes Pod fill the same structural role — one

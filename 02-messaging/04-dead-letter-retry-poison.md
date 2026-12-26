@@ -17,7 +17,7 @@ This chapter is about the operational safety net every production
 messaging pipeline needs: what to do with a message after it has failed
 processing some bounded number of times, how to retry with the right
 pacing rather than hammering a struggling downstream dependency (a direct
-callback to section 01 chapter 2's livelock and thundering-herd
+callback to section 01 chapter 1's livelock and thundering-herd
 discussion), and how to recognize and quarantine a **poison message** — one
 that will never succeed no matter how many times or how carefully it's
 retried.
@@ -89,6 +89,13 @@ architectural answers:
   many times it's been retried, so the system can distinguish "this is
   attempt 2 of 5" from "this has already failed 5 times and should be
   given up on."
+
+A retry topic has a price: it gives up ordering for that key. Later messages
+with the same key are processed while the failed one waits, so an "order
+shipped" can be applied before a retried "order paid" (dead-lettering has the
+same effect). If order matters, also divert later messages for that key to
+the retry path until the failed one is resolved, or pause the partition and
+accept the blocking.
 
 <a id="fig-retry-topic-chain-to-dlq"></a>
 **Figure 2.4.2: escalating retry topics with increasing delay, ending in the dead letter queue**
@@ -170,7 +177,7 @@ Practical heuristics used in production systems:
 |---|---|---|
 | Retry in place, no backoff | Simplest to implement | Blocks the partition/queue behind a stuck message; can worsen a struggling downstream dependency via thundering herd |
 | Retry with exponential backoff + jitter | Gives transient failures time to resolve; avoids synchronized retry storms | Adds latency before eventual success; still blocks in-place unless paired with a separate retry topic |
-| Separate retry topic/queue | Unblocks the main pipeline immediately on failure | More moving pieces (multiple topics/queues to manage and monitor) |
+| Separate retry topic/queue | Unblocks the main pipeline immediately on failure | More moving pieces (multiple topics/queues to manage and monitor); later messages for the same key can overtake the failed one |
 | Dead letter queue | Preserves failed messages for investigation/replay without blocking the pipeline or silently losing data | Requires active monitoring — an unmonitored DLQ hides real problems |
 | Error classification (transient vs. permanent) | Avoids wasting retries on unrecoverable failures; gets them to the DLQ (and to a human) faster | Requires deliberately categorizing failure modes rather than treating all failures identically |
 
@@ -248,7 +255,8 @@ system produces.
   and prevents many consumers or messages from retrying in lockstep.
 - A separate retry topic/queue unblocks the main processing path
   immediately on failure, rather than making healthy messages wait behind
-  a struggling one.
+  a struggling one — at the cost of per-key ordering, unless later messages
+  for that key are held back too.
 - A dead letter queue preserves permanently-failing or malformed messages
   for investigation and replay, keeping the main pipeline flowing without
   silently violating an at-least-once delivery guarantee — but only

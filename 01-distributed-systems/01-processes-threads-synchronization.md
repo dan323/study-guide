@@ -453,7 +453,7 @@ def get(self):
 ```
 
 Concretely, with two consumers `C1` and `C2` and one producer `P`, starting
-from an empty queue:
+from an empty queue, where only `C2` is waiting when the item arrives:
 
 <a id="fig-while-vs-if-timeline"></a>
 **Figure 1.1.4: `if` lets a second, stale waiter pop from an empty queue**
@@ -464,24 +464,24 @@ sequenceDiagram
     participant C2 as Consumer 2
     participant P as Producer
 
-    C1->>C1: checks queue - empty, calls wait()
     C2->>C2: checks queue - empty, calls wait()
-    P->>P: adds one item, notifies both waiters
-    C1->>C1: wait() returns, re-acquires lock
-    Note over C1: with `if`: falls straight through,<br/>pops the one item. Queue now empty.
+    P->>P: adds one item, calls notify()
+    Note over C2: woken, but must still<br/>re-acquire the lock
+    C1->>C1: calls get(), takes the lock first
+    Note over C1: queue not empty, pops<br/>the one item. Queue now empty.
     C2->>C2: wait() returns, re-acquires lock
-    Note over C2: with `if`: also falls straight through -<br/>pops from an EMPTY queue. Crash or<br/>garbage value - C2 never re-checked.
+    Note over C2: with `if`: falls straight through -<br/>pops from an EMPTY queue and raises<br/>IndexError - C2 never re-checked.
 ```
 
-Both consumers were legitimately woken (a single `notify()` can have more
-than one waiter to wake, or in this case both were already waiting when
-`notify()` fired), but only one item was ever available. `C1` gets the lock
-first and takes it; by the time `C2` gets the lock, the item is already
-gone — yet `C2`'s `if` already committed to proceeding, because it only
-checked the condition once, before it ever went to sleep. This is the more
-common real-world cause of this bug in production — not a true OS-level
-spurious wakeup, but simply multiple legitimate waiters competing for a
-single unit of availability.
+`C2` was legitimately woken, but waking it did not reserve the item for it:
+`notify()` wakes one waiter, and that waiter still has to compete for the
+lock with any thread that is just arriving. `C1` gets the lock first and
+takes the item; by the time `C2` gets the lock, the item is already gone —
+yet `C2`'s `if` already committed to proceeding, because it only checked the
+condition once, before it ever went to sleep. This is a more common
+real-world cause of this bug than a true OS-level spurious wakeup: threads
+legitimately competing for a single unit of availability (`notify_all()`,
+which wakes every waiter, produces the same failure).
 
 The fix, `while len(self.items) == 0: self.not_empty.wait()` (as used in
 `BoundedQueue` above), re-evaluates the condition every time the thread
@@ -513,10 +513,11 @@ flowchart LR
 ```
 
 The classic cause: two threads acquire two locks in opposite order. This is
-real, runnable code that reliably deadlocks (or, depending on scheduling
-luck, occasionally doesn't — which is exactly what makes this bug class so
-dangerous in production: it's timing-dependent, not guaranteed to reproduce
-every run):
+real, runnable code that deadlocks every time, because a barrier holds both
+threads until each has its first lock. Remove the barrier and it almost
+never hangs, since one thread usually finishes before the other starts —
+which is exactly what makes this bug class so dangerous in production: it's
+timing-dependent, and can pass every test before it appears:
 
 <a id="fig-python-deadlock-demo"></a>
 **Example 1.1.11: Python — a real, runnable two-lock deadlock caused by opposite acquisition order**
@@ -526,14 +527,18 @@ import threading
 
 lock_a = threading.Lock()
 lock_b = threading.Lock()
+# Only here to force the unlucky timing: both hold their first lock.
+both_hold_first_lock = threading.Barrier(2)
 
 def thread_1():
     with lock_a:
+        both_hold_first_lock.wait()
         with lock_b:  # acquires A, then B
             pass
 
 def thread_2():
     with lock_b:
+        both_hold_first_lock.wait()
         with lock_a:  # acquires B, then A - opposite order
             pass
 
@@ -541,8 +546,8 @@ t1 = threading.Thread(target=thread_1)
 t2 = threading.Thread(target=thread_2)
 t1.start()
 t2.start()
-t1.join()  # may hang forever if both threads win their first lock
-t2.join()  # before either attempts its second
+t1.join()  # hangs forever: each thread holds the lock
+t2.join()  # the other one needs next
 ```
 
 The standard prevention technique is **lock ordering**: establish a global

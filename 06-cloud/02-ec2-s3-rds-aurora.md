@@ -110,14 +110,14 @@ profile a filesystem would give you.
 
 S3 is commonly described as offering "eleven nines" of **durability**
 (designed for 99.999999999% annual object survival) — a claim about
-whether your data is ever *lost*, achieved by redundantly storing
-copies across multiple Availability Zones within a region. This is a
-different axis entirely from **availability** (whether a request for
-that data succeeds *right now*), which is typically quoted lower
-(around 99.9%) because a transient issue can make an object briefly
-unreachable without any data having been lost — the same durability-
-vs-availability distinction that matters when reasoning about any
-replicated store, not just S3's.
+whether your data is ever *lost*, achieved by redundantly storing copies
+across multiple Availability Zones within a region. This is a different
+axis entirely from **availability** (whether a request for that data
+succeeds *right now*), which is lower (S3 Standard is designed for
+99.99%, and its SLA commits to 99.9%) because a transient issue can make
+an object briefly unreachable without any data having been lost — the
+same durability- vs-availability distinction that matters when reasoning
+about any replicated store, not just S3's.
 
 S3's **consistency** model is worth knowing the history of, because it's
 a genuine, concrete instance of section 01 chapter 5's consistency
@@ -169,8 +169,11 @@ the standby before being acknowledged — the same synchronous-replication
 latency-for-durability tradeoff from section 01 chapter 7 — and if the
 primary fails, RDS automatically fails over to the standby, typically
 within about 60-120 seconds, by flipping the database's DNS endpoint to
-point at the (former) standby. The standby is not readable during
-normal operation; it exists purely for failover, not for scaling reads.
+point at the (former) standby. In this **Multi-AZ instance deployment**
+the standby is not readable during normal operation; it exists purely
+for failover, not for scaling reads. (RDS also offers **Multi-AZ DB
+clusters** for MySQL and PostgreSQL, with two readable standbys and
+typically faster failover.)
 
 A **read replica**, by contrast, is replicated *asynchronously* and
 *is* directly readable — its purpose is horizontally scaling read
@@ -186,7 +189,7 @@ failover Multi-AZ provides.
 
 ```mermaid
 flowchart TD
-    subgraph "Multi-AZ (high availability)"
+    subgraph "Multi-AZ instance deployment (high availability)"
         P1["Primary (AZ-a)"] -->|"synchronous replication"| S1["Standby (AZ-b)<br/>not readable"]
         P1 -->|"primary fails"| Fail["DNS endpoint flips to standby<br/>~60-120s failover"]
     end
@@ -196,7 +199,8 @@ flowchart TD
     end
 ```
 
-Conflating the two is a common, expensive mistake: Multi-AZ alone does
+Conflating the two is a common, expensive mistake: a Multi-AZ instance
+deployment alone does
 nothing to scale read throughput, and a fleet of read replicas alone
 provides no automatic failover if the primary itself dies — a
 production system typically needs both, for the two genuinely different
@@ -211,15 +215,17 @@ ground-up redesign, not the same local-disk-per-replica model RDS uses.
 Aurora's storage is a distributed, log-structured volume automatically
 replicated **six ways across three Availability Zones** (two copies per
 AZ), and — the part that matters most for reasoning about it precisely
-— writes and reads are governed by an explicit **quorum**, the identical
+— durability is governed by an explicit **quorum**, the same overlap
 mechanism from section 01 chapter 6's consensus quorums (Figure 1.6.4):
-a write is acknowledged once **4 of 6** storage copies confirm it, and a
-read is guaranteed consistent once queried against **3 of 6** copies —
-because 4 + 3 = 7 exceeds the 6 total copies, any write quorum and any
-read quorum are mathematically guaranteed to overlap in at least one
-copy, so a read can never observe a state older than the most recently
-acknowledged write, tolerating the loss of up to two copies (an entire
-AZ, plus one more) without losing durability or availability.
+a write is acknowledged once **4 of 6** storage copies confirm it, and
+the read quorum is **3 of 6** — because 4 + 3 = 7 exceeds the 6 total
+copies, any read quorum overlaps any write quorum in at least one copy.
+Normal reads do not pay for that quorum: the engine tracks which storage
+nodes are up to date and reads from one of them. The read quorum is used
+for recovery and repair. The volume keeps accepting writes after losing
+two copies (an entire AZ); after losing three (an AZ plus one more) it
+loses no data and can repair itself, but cannot accept writes until it
+has.
 
 <a id="fig-aurora-storage-quorum"></a>
 **Figure 6.2.3: Aurora's storage layer — 6 copies across 3 AZs, a 4-of-6 write quorum and 3-of-6 read quorum guaranteed to overlap**
@@ -236,7 +242,7 @@ flowchart TD
         AZc2["AZ-c copy 2"]
     end
     Write["Write: ack once 4 of 6 confirm"] -.-> Storage
-    Read["Read: consistent once 3 of 6 queried"] -.-> Storage
+    Read["Recovery/repair: 3-of-6 read quorum"] -.-> Storage
 ```
 
 Two further consequences follow directly from this redesign, and are
@@ -266,7 +272,7 @@ points:
 | Instance store over EBS | Highest, most predictable local IOPS | Data lost on stop/terminate; only fits reconstructable/disposable data |
 | S3 Standard over IA/Glacier | Immediate, cheap-per-request access | Highest per-GB storage cost |
 | Glacier tiers over Standard | Lowest storage cost for cold data | Minutes-to-hours retrieval latency, unsuitable for active workloads |
-| RDS Multi-AZ | Automatic failover (~60-120s), synchronous durability | No read scaling; standby is otherwise idle capacity |
+| RDS Multi-AZ (instance deployment) | Automatic failover (~60-120s), synchronous durability | No read scaling; standby is otherwise idle capacity |
 | RDS read replica | Horizontal read scaling | Asynchronous lag; manual, slow promotion — not a failover mechanism |
 | Aurora over RDS | Faster failover and replica promotion, minimal replica lag, less replication network I/O, storage scales independent of compute | MySQL/PostgreSQL-compatible only; a different underlying engine with its own operational quirks to learn |
 
@@ -279,13 +285,13 @@ not a strictly-better default for every workload. It is more expensive
 per hour of compute than the equivalent RDS instance size, it commits
 you to MySQL or PostgreSQL compatibility specifically (RDS supports
 several engines Aurora doesn't), and a workload that doesn't need
-sub-second failover or tight replica lag — a low-traffic internal tool,
-a staging environment, a workload already tolerant of RDS's slower
-failover window — gains little from Aurora's storage architecture while
-still paying its premium. As with most of this section, the right
-default is the cheapest option that actually satisfies the availability
-and read-scaling requirements the system genuinely has, not
-unconditionally the most sophisticated one available.
+failover in tens of seconds or tight replica lag — a low-traffic
+internal tool, a staging environment, a workload already tolerant of
+RDS's slower failover window — gains little from Aurora's storage
+architecture while still paying its premium. As with most of this
+section, the right default is the cheapest option that actually
+satisfies the availability and read-scaling requirements the system
+genuinely has, not unconditionally the most sophisticated one available.
 
 ## Common Interview Questions
 
@@ -298,9 +304,9 @@ unconditionally the most sophisticated one available.
   matter? What problems did eventual consistency cause before that?
 - What is Aurora actually doing differently from RDS underneath, beyond
   "it's faster"?
-- Explain Aurora's 4-of-6 write / 3-of-6 read quorum and why it
-  guarantees a read never observes stale data relative to the latest
-  acknowledged write.
+- Explain Aurora's 4-of-6 write / 3-of-6 read quorum: what does the
+  overlap guarantee, and why don't normal reads need to query three
+  copies?
 
 ## Staff-level Follow-ups
 
@@ -323,7 +329,8 @@ unconditionally the most sophisticated one available.
 
 - Using instance store for data that isn't fully reconstructable or
   disposable, and losing it on an unplanned instance replacement.
-- Assuming an RDS Multi-AZ standby can serve read traffic, or that a
+- Assuming the standby in an RDS Multi-AZ instance deployment can serve
+  read traffic, or that a
   fleet of read replicas provides automatic failover.
 - Treating S3 as if it still had eventual consistency semantics
   (building unnecessary workarounds) or, conversely, assuming
@@ -355,17 +362,19 @@ unconditionally the most sophisticated one available.
   lifecycle; instance store is fast, local, and ephemeral — the choice
   is a durability-vs-latency tradeoff, not a default.
 - S3 separates durability (data is never lost, ~11 nines) from
-  availability (a request succeeds right now, ~99.9%), and has provided
+  availability (a request succeeds right now; designed for 99.99% on
+  S3 Standard, SLA 99.9%), and has provided
   strong read-after-write consistency for all operations since December
   2020, closing a real historical production hazard.
-- RDS Multi-AZ (synchronous standby, automatic failover) and read
+- RDS Multi-AZ instance deployments (synchronous standby, automatic
+  failover) and read
   replicas (asynchronous, readable, for read scaling) solve two
   different problems and are not substitutes for each other.
 - Aurora decouples the database engine from a distributed,
-  quorum-replicated storage layer (4-of-6 write, 3-of-6 read, guaranteed
-  overlap) shipping only redo log records, which is what makes its
-  faster failover and tighter replica lag structurally true rather than
-  just a faster instance type.
+  quorum-replicated storage layer (4-of-6 write, 3-of-6 read for
+  recovery, guaranteed overlap) shipping only redo log records, which is
+  what makes its faster failover and tighter replica lag structurally
+  true rather than just a faster instance type.
 - The cheapest option that satisfies the actual availability, read-
   scaling, and access-latency requirements is the correct default —
   Aurora, Multi-AZ, and S3 Standard are each the right answer only when

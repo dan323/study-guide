@@ -75,7 +75,11 @@ data) legitimately need different points on the consistency spectrum.
 Choosing `QUORUM` for both reads and writes, with R + W > N (section 01
 chapter 6's quorum-overlap mathematics, applied concretely), guarantees a
 read will see the most recent write — a tunable path to strong-ish
-consistency within an otherwise AP-leaning system. Choosing `ONE` for
+consistency within an otherwise AP-leaning system. The guarantee has
+limits: it covers successfully acknowledged writes, assumes a stable
+replica set, and defines "most recent" by write timestamps (so clock skew
+matters); and `LOCAL_QUORUM` quorums in different datacenters need not
+overlap. Choosing `ONE` for
 both sacrifices that guarantee in exchange for the lowest possible
 latency and the highest availability (a request only needs a single
 reachable replica to succeed). This is precisely why "is Cassandra CP or
@@ -94,15 +98,17 @@ made concrete here:
 
 - **Read repair**: when a read at a consistency level involving multiple
   replicas discovers they disagree (comparing timestamps to determine the
-  most recent write), Cassandra returns the most recent value to the
-  client and asynchronously writes it back to the stale replicas,
-  nudging them toward convergence as a side effect of ordinary read
-  traffic.
+  most recent write), Cassandra writes the most recent value back to the
+  stale replicas involved in the read and, by default since 4.0
+  (`read_repair = 'BLOCKING'`), waits for those writes before answering
+  the client — nudging replicas toward convergence as a side effect of
+  ordinary read traffic.
 - **Hinted handoff**: if a replica that should have received a write is
   temporarily unreachable, the coordinator node handling the write stores
   a "hint" (essentially, "here's a write node X missed, deliver it once
-  X is back") and replays it once the target node rejoins — a direct,
-  practical mechanism for catching up a temporarily-partitioned or
+  X is back") and replays it if the target node returns within the hint
+  window (3 hours by default; after that only repair catches it up) — a
+  direct, practical mechanism for catching up a temporarily-partitioned or
   recently-restarted node without requiring a full anti-entropy pass.
 - **Anti-entropy repair** (`nodetool repair`), run periodically as an
   explicit operational task rather than automatically, compares full data
@@ -114,7 +120,10 @@ made concrete here:
   data that might otherwise never naturally converge — directly, the
   anti-entropy mechanism section 01 chapter 7 named as necessary for
   leaderless systems to actually converge, made concrete with its actual
-  underlying data structure (Merkle trees).
+  underlying data structure (Merkle trees). Repair must complete on every
+  node within `gc_grace_seconds` (10 days by default); otherwise
+  tombstones can be purged before all replicas have seen them, and deleted
+  data reappears.
 
 <a id="fig-read-repair-hinted-handoff-anti-entropy"></a>
 **Figure 3.10.2: hinted handoff, read repair, and anti-entropy repair converging replica state**
@@ -122,8 +131,8 @@ made concrete here:
 ```mermaid
 flowchart TD
     Write["Write to key K"] -->|"consistency level ONE or QUORUM"| Replicas["Some replicas acknowledge,<br/>others may be temporarily unreachable"]
-    Replicas -->|"unreachable replica rejoins"| HH["Hinted handoff replays<br/>the missed write"]
-    Read["Later read of key K"] -->|"replicas disagree"| RR["Read repair: return newest,<br/>write it back to stale replicas"]
+    Replicas -->|"replica rejoins within hint window"| HH["Hinted handoff replays<br/>the missed write"]
+    Read["Later read of key K"] -->|"replicas disagree"| RR["Read repair: write newest back<br/>to stale replicas, then return it"]
     Periodic["Scheduled nodetool repair"] -->|"Merkle tree comparison"| AE["Anti-entropy: reconcile any<br/>remaining, rarely-read divergence"]
 ```
 
@@ -159,9 +168,10 @@ specific query efficiently). This is CQRS's read-model philosophy
 database's own table design, rather than as a cross-service architectural
 pattern — the same underlying data projected into multiple purpose-built
 shapes, each optimized for exactly one access pattern, accepting the cost
-of keeping them all updated together (typically via Cassandra's
-lightweight batch statements for multi-table writes within one partition,
-or application-level coordination across partitions) in exchange for
+of keeping them all updated together (typically via a logged `BATCH`,
+which ensures all the denormalized writes eventually apply, even across
+partitions and tables, though without isolation and at an extra
+coordination cost) in exchange for
 every read being a fast, single-partition query with no joins required.
 
 Choosing a good **partition key** here is exactly as consequential as
@@ -194,7 +204,8 @@ Cassandra is a poor fit for workloads requiring flexible, ad-hoc querying
 across many different access patterns on the same data (its query-first
 modeling philosophy specifically punishes queries that weren't designed
 for upfront), for workloads with strong cross-entity transactional
-invariants (no general multi-partition transaction support), or for
+invariants (no general multi-partition transaction support in 5.x and
+earlier; 6.0 introduces Accord transactions), or for
 modest-scale applications where a single well-tuned relational database
 comfortably handles the load — Cassandra's operational complexity
 (replication factor tuning, consistency level selection per query,
@@ -243,7 +254,8 @@ scalability with no single point of failure.
   unbounded wide partition over time.
 - Treating anti-entropy repair as automatic, when it is in fact a
   scheduled operational task (`nodetool repair`) requiring deliberate
-  operational ownership.
+  operational ownership, and one that must finish within
+  `gc_grace_seconds` to keep deleted data from reappearing.
 
 ## Red Flags
 

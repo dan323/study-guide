@@ -74,7 +74,8 @@ sequenceDiagram
 
     Note over C,S: TLS 1.3 handshake (1 RTT)
     C->>S: ClientHello (supported cipher suites,<br/>key share for key exchange)
-    S->>C: ServerHello, Certificate, key share,<br/>Finished (all encrypted once key<br/>exchange completes)
+    S->>C: ServerHello, key share (in the clear)
+    S->>C: EncryptedExtensions, Certificate,<br/>CertificateVerify (proof of private key),<br/>Finished (all encrypted)
     C->>S: Finished
     Note over C,S: Application data now flows,<br/>encrypted with the negotiated<br/>symmetric key
 ```
@@ -123,7 +124,10 @@ which undermines the guarantee in exactly the failure scenario it's
 supposed to protect against) — a good example of a security mechanism
 whose real-world guarantee is weaker than its name suggests, worth being
 able to name explicitly rather than assuming revocation checking is
-airtight.
+airtight. The public web has been moving away from live OCSP lookups: OCSP
+is now optional for public CAs (Let's Encrypt shut its responder down in
+2025), and revocation increasingly relies on CRLs, often distilled into
+lists that browsers push to clients.
 
 ### mTLS: mutual authentication
 
@@ -147,9 +151,10 @@ sequenceDiagram
     participant S as Server (presents cert)
 
     C->>S: ClientHello
-    S->>C: ServerHello, server Certificate
-    S->>C: CertificateRequest (requesting client cert)
-    C->>S: client Certificate, proof of possessing<br/>the corresponding private key
+    S->>C: ServerHello (in the clear)
+    S->>C: EncryptedExtensions, CertificateRequest<br/>(requesting client cert)
+    S->>C: server Certificate, CertificateVerify<br/>(proof of private key), Finished
+    C->>S: client Certificate, CertificateVerify<br/>(proof of private key), Finished
     Note over C,S: Both sides now have cryptographic<br/>proof of the other's identity,<br/>not just the server's
 ```
 
@@ -158,18 +163,18 @@ within internal infrastructure — particularly in a microservices
 architecture or a service mesh, where every internal service needs strong
 proof of which other service is calling it, independent of (and typically
 in addition to) any application-level authentication token. This connects
-directly to section 01 chapter 3's failure-model discussion: mTLS assumes
-a crash-recovery or omission failure model for the participants (a bug or
-misconfiguration, not active malice, is the expected failure mode within
-a trusted internal network) — it is not, by itself, a defense against a
+directly to section 01 chapter 3's failure-model discussion: mTLS
+authenticates peers, which defeats an impostor without a valid key, but it
+is not, by itself, a defense against a
 compromised service deliberately misbehaving with a legitimately-issued
 certificate, which would require additional authorization controls beyond
 authentication alone.
 
 ### Perfect forward secrecy
 
-A property worth naming precisely: TLS 1.3 mandates (and well-configured
-TLS 1.2 supports) **ephemeral key exchange** (commonly Diffie-Hellman with
+A property worth naming precisely: TLS 1.3 removed static RSA key exchange,
+and its full handshakes (like well-configured TLS 1.2) use
+**ephemeral key exchange** (commonly Diffie-Hellman with
 ephemeral keys, "DHE" or "ECDHE"), meaning a fresh, temporary key pair is
 generated for each session's key agreement rather than reusing the
 server's long-term certificate key directly for encryption. This provides
@@ -185,12 +190,17 @@ specifically, which is why its absence (older, static-RSA-key-exchange
 configurations, now deprecated in modern TLS) was a genuine, named
 weakness worth understanding rather than an obscure academic distinction.
 
+The guarantee has limits in TLS 1.3. Resumption that combines the
+pre-shared key with a fresh ephemeral exchange (`psk_dhe_ke`) keeps forward
+secrecy; PSK-only resumption (`psk_ke`) does not, and neither does 0-RTT
+data in any mode.
+
 ## Tradeoffs
 
 | Decision | Gains | Costs |
 |---|---|---|
-| TLS 1.3 over 1.2 | Fewer handshake round trips, mandatory forward secrecy, removal of weaker legacy cipher options | Requires client/server support (near-universal today, but still worth verifying for legacy systems) |
-| 0-RTT resumption | Eliminates handshake latency entirely for returning clients | No replay protection — must be restricted to idempotent operations |
+| TLS 1.3 over 1.2 | Fewer handshake round trips, forward-secret full handshakes, removal of weaker legacy cipher options | Requires client/server support (near-universal today, but still worth verifying for legacy systems) |
+| 0-RTT resumption | Eliminates the TLS round trip for returning clients (over TCP, the TCP handshake remains) | No replay protection or forward secrecy for early data — restrict to idempotent operations |
 | mTLS for service-to-service auth | Strong, transport-layer cryptographic identity for every internal call | Certificate issuance/rotation/revocation operational overhead across every internal service |
 | Relying on public CA-issued certificates | Broad, out-of-the-box trust from any client | Not suitable for internal-only service identity, where a private CA is the standard choice |
 
@@ -265,8 +275,8 @@ default for every internal call regardless of scale or threat model.
   notably, encryption without authentication enables man-in-the-middle
   attacks).
 - The TLS 1.3 handshake reduces setup to one round trip (down from TLS
-  1.2's typical two), and 0-RTT resumption eliminates handshake latency
-  entirely for returning clients at the cost of replay vulnerability,
+  1.2's typical two), and 0-RTT resumption eliminates the TLS round trip
+  for returning clients at the cost of replay vulnerability,
   restricting its safe use to idempotent operations.
 - Server (and, with mTLS, client) authentication relies on a certificate
   chain of trust rooted in a small set of trusted certificate authorities
@@ -275,7 +285,8 @@ default for every internal call regardless of scale or threat model.
   service identity at the transport layer — the standard mechanism for
   service-to-service authentication in microservices/service-mesh
   architectures, at real certificate-management operational cost.
-- Perfect forward secrecy, via ephemeral key exchange, ensures a future
+- Perfect forward secrecy, via ephemeral key exchange (not provided by
+  PSK-only resumption or 0-RTT data), ensures a future
   compromise of a server's long-term key cannot retroactively decrypt
   previously captured encrypted sessions — a specific, concrete defense
   against "record now, decrypt later" threats.

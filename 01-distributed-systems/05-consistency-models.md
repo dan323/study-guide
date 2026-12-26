@@ -46,7 +46,7 @@ to observe *before* eventually.
 
 ```mermaid
 flowchart LR
-    A["Linearizability<br/>(strict serializability)"] --> B["Sequential consistency"]
+    A["Linearizability<br/>(single-object)"] --> B["Sequential consistency"]
     B --> C["Causal consistency"]
     C --> D["Read-your-writes /<br/>session consistency"]
     D --> E["Eventual consistency"]
@@ -219,9 +219,11 @@ product requirements onto the weakest model that still satisfies them,
 because weaker models are cheaper and more available. Concretely:
 
 - An account balance or inventory count that gates a business decision
-  (can this order be fulfilled?) generally needs linearizability or at
-  least causal consistency with careful conflict handling — the cost of
-  occasionally being slow is far lower than the cost of being wrong.
+  (can this order be fulfilled?) generally needs linearizability: an atomic
+  conditional write or serializable transaction at a single authority.
+  Causal consistency is not enough, because two concurrent withdrawals or
+  orders can both succeed and oversell — and the cost of occasionally being
+  slow is far lower than the cost of being wrong.
 - A user's own profile edits need, at minimum, read-your-writes — anything
   weaker produces a visibly broken-feeling product ("I just changed my
   name and it reverted") even though the underlying data is not

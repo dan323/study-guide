@@ -50,11 +50,17 @@ only explained by this chapter's MVCC mechanics, not by any generic
 `VACUUM` (or `autovacuum`, which runs this automatically based on
 configurable thresholds) reclaims space from dead tuples once no active
 transaction's snapshot could still need to see them — meaning a single
-long-running transaction (an idle transaction left open, a long-running
-analytical query, or a stalled logical replication slot) can block vacuum
-from reclaiming *any* dead tuples newer than that transaction's snapshot,
-across the entire database, not just the table that transaction happens to
-be touching. `VACUUM FULL` additionally rewrites the table entirely to
+long-running transaction (a transaction left idle while still holding a
+snapshot or transaction ID, a long-running analytical query, or a
+forgotten prepared transaction) can block vacuum from reclaiming *any* dead
+tuples newer than that transaction's snapshot, across the entire database,
+not just the table that transaction happens to be touching. A standby with
+`hot_standby_feedback` on can do the same from another machine, and if it
+used a physical replication slot, that slot keeps holding its `xmin` after
+the standby disconnects (check `pg_replication_slots`). A stalled
+logical replication slot is a different problem: it mainly retains WAL,
+which can fill the disk, and holds back only system-catalog cleanup.
+`VACUUM FULL` additionally rewrites the table entirely to
 reclaim bloat that ordinary vacuum leaves behind as reusable-but-not-
 shrunk free space — at the cost of an exclusive table lock for the
 duration, making it unsuitable for routine use on a live production table.
@@ -84,7 +90,7 @@ types worth knowing precisely because each solves a problem a B-tree
 structurally cannot:
 
 - **GiST (Generalized Search Tree)** — supports indexing over non-linearly-
-  ordered data (geometric types, full-text search ranking, range types),
+  ordered data (geometric types, full-text search matching, range types),
   by generalizing the B-tree's "narrow the search by comparing against a
   sorted key" idea to arbitrary "does this predicate match" comparisons.
 - **GIN (Generalized Inverted Index)** — optimized for indexing composite
@@ -169,7 +175,7 @@ point where its architecture is genuinely being stretched, is not.
 - How does PostgreSQL implement MVCC physically, and what does this
   explain about table bloat?
 - What's the difference between `VACUUM` and `VACUUM FULL`, and why can a
-  single long-running transaction block vacuum cluster-wide?
+  single long-running transaction block vacuum database-wide?
 - What does `synchronous_commit` control, and what's the tradeoff of
   turning it off?
 - When would you choose a GIN index over a default B-tree index?
@@ -182,9 +188,10 @@ point where its architecture is genuinely being stretched, is not.
 
 - "A table's query performance has steadily degraded over weeks despite
   no data growth. `VACUUM` seems to be running on schedule. What's your
-  next diagnostic step?" (Expected: check for a long-running transaction
-  or stalled replication slot blocking vacuum's ability to reclaim
-  tuples.)
+  next diagnostic step?" (Expected: check for a long-running or prepared
+  transaction, `hot_standby_feedback` from a standby, or an inactive
+  replication slot still holding an `xmin` (check `pg_replication_slots`),
+  blocking vacuum's ability to reclaim tuples.)
 - "You need to support efficient search over a JSONB column containing
   semi-structured event metadata. Walk through your indexing choice and
   why a plain B-tree wouldn't work well here."
@@ -220,7 +227,7 @@ point where its architecture is genuinely being stretched, is not.
 - PostgreSQL's MVCC implementation stores multiple physical tuple
   versions directly in table storage, which is the precise, concrete
   explanation for table bloat and the reason a stalled long-running
-  transaction can block cluster-wide vacuum.
+  transaction can block vacuum database-wide.
 - Write-ahead logging underlies both crash recovery and physical
   replication, with `synchronous_commit` and `synchronous_standby_names`
   offering explicit, configurable points along the durability/latency

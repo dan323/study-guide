@@ -142,8 +142,11 @@ that require different fixes:
   frequent, telling misdiagnosis in real incident response, and a good
   concrete Staff-level probe: "the team increased pool size and the
   incident recurred a few hours later instead of a few minutes later —
-  what does that pattern tell you?" (A leak, not a capacity problem —
-  the exhaustion is delayed, not fixed, by a bigger pool.)
+  what does that pattern tell you?" (Most likely a leak — a bigger pool
+  delays exhaustion without fixing it. Growing load or slowing queries can
+  look the same, so confirm: do checked-out connections stay high when
+  traffic drops, and does the pool's leak detection report connections
+  held too long?)
 
 <a id="fig-pool-exhaustion-diagnosis"></a>
 **Figure 4.8.2: diagnosing pool exhaustion as a capacity shortfall versus a connection leak**
@@ -152,7 +155,7 @@ that require different fixes:
 flowchart TD
     A["Pool exhaustion incident"] --> B{"Did increasing pool size<br/>fix it permanently, or just<br/>delay the same symptom?"}
     B -->|"Fixed permanently"| C["Genuine capacity shortfall -<br/>size was simply too small<br/>for actual legitimate demand"]
-    B -->|"Delayed, recurred later"| D["Connection leak - application<br/>code isn't returning connections;<br/>bigger pool just takes longer<br/>to exhaust"]
+    B -->|"Delayed, recurred later"| D["Suspect a connection leak,<br/>but confirm it: rising load or a<br/>slowing database look similar"]
 ```
 
 ### Keep-alive's own failure mode: half-open connections
@@ -267,9 +270,9 @@ per instance in isolation.
   connection capacity, especially when multiplied across many client
   instances.
 - Connection pool exhaustion has two structurally different root causes —
-  genuine capacity shortfall versus a connection leak — distinguishable by
-  whether increasing pool size permanently fixes the symptom or merely
-  delays its recurrence.
+  genuine capacity shortfall versus a connection leak. A bigger pool that
+  merely delays recurrence points to a leak, to be confirmed by checking
+  whether connections stay checked out when traffic drops.
 - A kept-alive or pooled connection can silently die during an idle
   period (a half-open connection), a direct recurrence of section 01
   chapter 3's undecidable "dead or slow" problem, addressed via TCP

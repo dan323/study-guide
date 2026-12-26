@@ -60,10 +60,11 @@ be sparse until more of `01-distributed-systems/` exists.
 - **Byzantine failure** — a failure model where a faulty node may behave
   arbitrarily, including lying or sending contradictory information to
   different peers. See `01-distributed-systems/03-failure-models.md`.
-- **FLP impossibility result** — proof that no algorithm in a purely
-  asynchronous system can guarantee safety, liveness, and fault tolerance
-  simultaneously; real consensus systems relax liveness under worst-case
-  conditions. See `01-distributed-systems/03-failure-models.md`.
+- **FLP impossibility result** — proof that no deterministic protocol
+  in a purely asynchronous system can guarantee safety, liveness, and
+  fault tolerance simultaneously; real consensus systems relax
+  liveness under worst-case conditions. See
+  `01-distributed-systems/03-failure-models.md`.
 - **Failure detector** — a component providing a best-effort,
   imperfect-by-necessity answer to "is this node alive," tuned along a
   completeness/accuracy tradeoff. See `01-distributed-systems/03-failure-models.md`.
@@ -107,18 +108,20 @@ be sparse until more of `01-distributed-systems/` exists.
 - **Paxos** — an earlier consensus protocol using a two-phase
   prepare/accept structure with no inherent stable leader in its base
   form. See `01-distributed-systems/06-consensus-raft-paxos.md`.
-- **Quorum** — a subset of nodes (commonly a majority) whose agreement is
-  required for an operation; any two quorums satisfying R + W > N are
-  guaranteed to overlap. See `01-distributed-systems/06-consensus-raft-paxos.md`.
+- **Quorum** — a subset of nodes (commonly a majority) whose agreement
+  is required for an operation; read and write quorums satisfying R +
+  W > N are guaranteed to overlap, though overlap alone does not give
+  linearizability. See
+  `01-distributed-systems/06-consensus-raft-paxos.md`.
 - **Single-leader replication** — one replica accepts all writes and
   streams a replication log to followers. See
   `01-distributed-systems/07-replication.md`.
 - **Multi-leader replication** — multiple nodes accept writes
   independently (typically one per region) and replicate to each other,
   requiring conflict resolution. See `01-distributed-systems/07-replication.md`.
-- **Leaderless replication** — no designated leader; correctness provided
-  by quorum reads/writes (R + W > N), read repair, and anti-entropy. See
-  `01-distributed-systems/07-replication.md`.
+- **Leaderless replication** — no designated leader; uses quorum
+  reads/writes (R + W > N), read repair, and anti-entropy to converge.
+  See `01-distributed-systems/07-replication.md`.
 - **Last-write-wins (LWW)** — a conflict resolution strategy that keeps
   the write with the later timestamp, silently discarding the other;
   vulnerable to clock skew. See `01-distributed-systems/07-replication.md`.
@@ -158,8 +161,9 @@ be sparse until more of `01-distributed-systems/` exists.
   objective (internal target), and agreement (external, often contractual
   commitment, typically looser than the SLO). See
   `01-distributed-systems/10-failure-detection-availability.md`.
-- **Competing consumers** — a pattern where multiple consumers pull from
-  the same queue, each message delivered to exactly one of them. See
+- **Competing consumers** — a pattern where multiple consumers pull
+  from the same queue, each message handled by one of them at a time
+  (redelivered if not acknowledged). See
   `02-messaging/01-queues-pubsub-brokers.md`.
 - **Log-structured broker** — a messaging model (Kafka) where the broker
   retains a durable, append-only, replayable log per partition, and
@@ -168,10 +172,11 @@ be sparse until more of `01-distributed-systems/` exists.
 - **Consumer group** — a set of consumers that exclusively divide up a
   topic's partitions; different consumer groups reading the same topic are
   fully independent. See `02-messaging/02-kafka-internals.md`.
-- **In-sync replica set (ISR)** — the set of a Kafka partition's replicas
-  currently caught up enough to be eligible to become leader without data
-  loss; `acks=all` only guarantees durability across the current ISR. See
-  `02-messaging/02-kafka-internals.md`.
+- **In-sync replica set (ISR)** — the set of a Kafka partition's
+  replicas currently caught up enough to be eligible to become leader
+  without data loss; `acks=all` waits for the current ISR, so pair it
+  with `min.insync.replicas` to stop it shrinking to the leader alone.
+  See `02-messaging/02-kafka-internals.md`.
 - **At-most-once / at-least-once / exactly-once** — delivery semantics;
   no mechanism can guarantee true exactly-once across an unreliable
   network — real "exactly-once" systems provide at-least-once delivery
@@ -232,10 +237,12 @@ be sparse until more of `01-distributed-systems/` exists.
   versions of a row so readers see a consistent snapshot without blocking
   writers, and vice versa; requires garbage collection (e.g., PostgreSQL's
   VACUUM) of old versions. See `03-databases/02-mvcc-isolation-levels.md`.
-- **Write skew** — an isolation anomaly where two transactions each read
-  overlapping data and write disjoint data such that neither write
-  individually conflicts, but their combination violates an invariant;
-  only prevented at Serializable isolation. See
+- **Write skew** — an isolation anomaly where two transactions each
+  read overlapping data and write disjoint data such that neither
+  write individually conflicts, but their combination violates an
+  invariant; only prevented by true Serializable isolation (Oracle's
+  `SERIALIZABLE` is snapshot isolation and still allows it) or
+  explicit locks or constraints. See
   `03-databases/02-mvcc-isolation-levels.md`.
 - **Serializable Snapshot Isolation (SSI)** — achieves full serializability
   under MVCC by detecting dangerous read/write dependency cycles among
@@ -287,25 +294,27 @@ be sparse until more of `01-distributed-systems/` exists.
   delivery guarantee: a single lost segment blocks delivery of every
   later segment already received, even if unrelated. See
   `04-networking/01-tcp-udp-congestion-control.md`.
-- **Congestion window (cwnd)** — the amount of unacknowledged data a TCP
-  sender may have in flight, grown via slow start and congestion
-  avoidance, cut sharply on detected loss. See
+- **Congestion window (cwnd)** — the amount of unacknowledged data a
+  TCP sender may have in flight, grown via slow start and congestion
+  avoidance; on loss it is roughly halved (duplicate ACKs) or reset to
+  one segment (timeout). See
   `04-networking/01-tcp-udp-congestion-control.md`.
 - **BBR** — a congestion control algorithm that models actual bottleneck
   bandwidth and RTT directly rather than treating all packet loss as a
   congestion signal. See `04-networking/01-tcp-udp-congestion-control.md`.
 - **Perfect forward secrecy** — a property of ephemeral key exchange
   ensuring a future compromise of a server's long-term key cannot
-  decrypt previously captured encrypted sessions. See
-  `04-networking/02-tls-mtls.md`.
+  decrypt previously captured sessions; TLS 1.3 PSK-only resumption
+  and 0-RTT data do not have it. See `04-networking/02-tls-mtls.md`.
 - **mTLS (mutual TLS)** — extends TLS so the client also presents a
   certificate, giving the server cryptographic proof of client identity
   at the transport layer; standard for service-to-service auth. See
   `04-networking/02-tls-mtls.md`.
 - **QUIC** — the transport protocol underlying HTTP/3, built on UDP,
-  applying reliability and ordering per-stream rather than per-connection
-  to eliminate transport-layer head-of-line blocking; also enables
-  connection migration. See `04-networking/03-http-versions.md`.
+  delivering data in order per stream rather than per connection
+  (congestion control stays connection-wide) to eliminate
+  transport-layer head-of-line blocking; also enables connection
+  migration. See `04-networking/03-http-versions.md`.
 - **Stream multiplexing (HTTP/2)** — interleaving multiple independent
   request/response streams over one TCP connection, solving
   application-layer head-of-line blocking (but not transport-layer). See
@@ -315,8 +324,10 @@ be sparse until more of `01-distributed-systems/` exists.
   client/server code; best for internal service-to-service traffic. See
   `04-networking/04-grpc-vs-rest.md`.
 - **TTL (DNS/cache)** — how long a resolver or cache may serve a value
-  before re-fetching it from the source; a direct freshness-vs-efficiency
-  tradeoff, requiring advance lowering before a planned migration. See
+  before re-fetching it from the source; not a hard upper bound for
+  DNS, since open connections and some clients keep using old
+  addresses. A direct freshness-vs-efficiency tradeoff, requiring
+  advance lowering before a planned migration. See
   `04-networking/05-dns.md`.
 - **Cache-busting via versioned URLs** — giving updated content a new URL
   (version/hash-based) rather than invalidating a cached object in place,
@@ -348,19 +359,20 @@ be sparse until more of `01-distributed-systems/` exists.
   variable, sidestepping synchronization for per-thread state; must be
   explicitly cleared in pooled-thread executors to avoid leaking state
   across unrelated tasks. See `01-distributed-systems/11-java-concurrency-in-practice.md`.
-- **Cursor-based (keyset) pagination** — paginating by encoding the last-
-  seen item's sort key rather than an offset, avoiding expensive row-skip
-  costs and inconsistency under concurrent writes. See
-  `05-system-design/03-api-design.md`.
+- **Cursor-based (keyset) pagination** — paginating by encoding the
+  last-seen item's unique sort key rather than an offset, avoiding
+  expensive row-skip costs and staying stable under concurrent inserts
+  and deletes. See `05-system-design/03-api-design.md`.
 - **Idempotency key (API)** — a client-generated key, reused across
   retries of the same logical operation, letting a server detect and
   no-op on duplicate mutating requests. See `05-system-design/03-api-design.md`.
-- **Cache-aside / write-through / write-back** — three cache-consistency
-  strategies: cache-aside populates reactively on miss (safest default);
-  write-through updates cache and store together (strong consistency,
-  higher write latency); write-back acknowledges from the cache and
-  flushes to the store asynchronously (lowest latency, real data-loss
-  risk). See `05-system-design/04-caching-strategies.md`.
+- **Cache-aside / write-through / write-back** — three
+  cache-consistency strategies: cache-aside populates reactively on
+  miss (safest default; set a TTL); write-through updates cache and
+  store synchronously, though not atomically (read-after-write
+  consistency, higher write latency); write-back acknowledges from the
+  cache and flushes to the store asynchronously (lowest latency, real
+  data-loss risk). See `05-system-design/04-caching-strategies.md`.
 - **Thundering herd** — many concurrent requests missing a just-expired
   cache key simultaneously, all hitting the backing store at once. See
   `05-system-design/04-caching-strategies.md`.
@@ -377,7 +389,7 @@ be sparse until more of `01-distributed-systems/` exists.
   `05-system-design/07-circuit-breakers-bulkheads-retries.md`.
 - **Deploy vs. release** — the core distinction feature flags formalize:
   shipping code (deploy) is independent of exposing its functionality to
-  users (release), enabling instant, deploy-free rollback. See
+  users (release), enabling fast, deploy-free rollback. See
   `05-system-design/08-feature-flags.md`.
 - **Canary deployment** — routing a small, gradually increasing fraction
   of traffic to a new version first, bounding blast radius during the
@@ -408,8 +420,9 @@ be sparse until more of `01-distributed-systems/` exists.
   IAM identity's own policies can ever grant, without granting anything
   itself. See `06-cloud/01-iam.md`.
 - **Service Control Policy (SCP)** — an AWS Organizations-level policy
-  capping the maximum permissions available to every principal in an
-  account or organizational unit, including that account's root user;
+  capping the maximum permissions available to principals in member
+  accounts of an organization or organizational unit, including their
+  root users but not the management account or service-linked roles;
   never grants, only restricts. See `06-cloud/01-iam.md`.
 - **EBS vs. instance store** — EBS is network-attached block storage,
   replicated within an AZ, persisting independent of instance
@@ -417,16 +430,19 @@ be sparse until more of `01-distributed-systems/` exists.
   stop/terminate. See `06-cloud/02-ec2-s3-rds-aurora.md`.
 - **Durability vs. availability (S3)** — durability is whether data is
   ever lost (S3: ~11 nines); availability is whether a request succeeds
-  right now (~99.9%) — a transient failure can reduce availability
-  without any data loss. See `06-cloud/02-ec2-s3-rds-aurora.md`.
-- **RDS Multi-AZ vs. read replica** — Multi-AZ is a synchronous,
-  non-readable standby for automatic failover; a read replica is
+  right now (S3 Standard: designed for 99.99%, SLA 99.9%) — a transient
+  failure can reduce availability without any data loss. See
+  `06-cloud/02-ec2-s3-rds-aurora.md`.
+- **RDS Multi-AZ vs. read replica** — a Multi-AZ instance deployment
+  keeps a synchronous, non-readable standby for automatic failover
+  (Multi-AZ DB clusters instead have two readable standbys); a read replica is
   asynchronous, readable, and scales reads — neither substitutes for
   the other. See `06-cloud/02-ec2-s3-rds-aurora.md`.
 - **Aurora storage quorum** — Aurora's storage layer replicates 6 ways
-  across 3 AZs, acknowledging writes at a 4-of-6 quorum and guaranteeing
-  consistent reads at a 3-of-6 quorum; since 4+3 > 6, any write and read
-  quorum are guaranteed to overlap. See `06-cloud/02-ec2-s3-rds-aurora.md`.
+  across 3 AZs, acknowledging writes at a 4-of-6 quorum, with a 3-of-6
+  read quorum used for recovery and repair (normal reads go to a single
+  up-to-date node); since 4+3 > 6, any write and read quorum are
+  guaranteed to overlap. See `06-cloud/02-ec2-s3-rds-aurora.md`.
 - **Cold start (Lambda)** — the added Init-phase latency (runtime
   startup, module-level code execution) paid when an invocation has no
   already-warm, frozen execution environment to reuse. See
@@ -465,33 +481,37 @@ be sparse until more of `01-distributed-systems/` exists.
   operational surface even with a managed control plane. See
   `06-cloud/06-ecs-vs-eks.md`.
 - **Fargate** — a launch type (ECS or EKS) that removes the underlying
-  EC2 instance layer entirely, billing per task/Pod's actual resource
-  usage — Lambda's pay-for-what-you-use model applied to containers.
+  EC2 instance layer entirely, billing the vCPU and memory each task or
+  Pod requests for as long as it runs, used or not.
   See `06-cloud/06-ecs-vs-eks.md`.
 - **GCP IAM hierarchy inheritance** — GCP IAM policy bindings attach at
   any level of the Organization → Folder → Project → Resource hierarchy
-  and inherit downward by default; Organization Policies, not bindings,
-  are GCP's restriction-only, SCP-shaped guardrail. See
+  and inherit downward by default; IAM deny and principal access
+  boundary policies cap access, while Organization Policies constrain
+  resource configuration. See
   `06-cloud/07-gcp.md`.
 - **Cloud Spanner** — a globally-distributed, externally consistent
   relational database using TrueTime (bounded clock uncertainty via
   atomic clocks/GPS) to order transactions across regions; a distinct
   architecture from Aurora's single-region quorum-replicated storage,
-  not an equivalent. See `06-cloud/07-gcp.md`.
+  not an equivalent (the closest AWS analogue is Aurora DSQL). See
+  `06-cloud/07-gcp.md`.
 - **Pub/Sub (GCP)** — a unified messaging service where each
-  subscription to a topic is natively durable (an ack deadline
-  analogous to SQS's visibility timeout), covering what AWS splits
-  across SNS and SQS in one service; has no clean native equivalent to
-  Kinesis's sharded, ordered log. See `06-cloud/07-gcp.md`.
+  subscription to a topic is natively durable (an ack deadline analogous
+  to SQS's visibility timeout), covering what AWS splits across SNS and
+  SQS in one service; it is not a sharded, ordered log like Kinesis (GCP
+  offers Managed Service for Apache Kafka for that). See
+  `06-cloud/07-gcp.md`.
 - **Entra ID vs. Azure RBAC** — Azure separates identity (Microsoft
   Entra ID: who exists) from authorization (Azure RBAC: role
-  assignments at a scope) into two distinct services, unlike AWS/GCP's
-  unified IAM. See `06-cloud/08-azure.md`.
-- **Cosmos DB tunable consistency** — five explicit, per-container-
-  selectable consistency levels (strong, bounded staleness, session,
-  consistent prefix, eventual), making the consistency/latency tradeoff
-  an application-level choice rather than one fixed architectural
-  commitment. See `06-cloud/08-azure.md`.
+  assignments at a scope) into two distinct services, as GCP does with
+  Cloud Identity and Cloud IAM, and unlike AWS IAM's own users and
+  roles. See `06-cloud/08-azure.md`.
+- **Cosmos DB tunable consistency** — five explicit consistency levels,
+  set per account and overridable per request (strong, bounded
+  staleness, session, consistent prefix, eventual), making the
+  consistency/latency tradeoff an application-level choice rather than
+  one fixed architectural commitment. See `06-cloud/08-azure.md`.
 - **Azure's four-way messaging split** — Queue Storage (SQS-like),
   Service Bus (topics/subscriptions/sessions, SQS+SNS richness in one),
   Event Grid (reactive routing, EventBridge-like), and Event Hubs
@@ -505,8 +525,9 @@ be sparse until more of `01-distributed-systems/` exists.
   `07-kubernetes/01-pods-deployments-services.md`.
 - **Pod** — Kubernetes's smallest deployable unit: one or more
   containers sharing a network namespace and storage volumes,
-  scheduled and lifecycled together; disposable by design — a dead Pod
-  is replaced by a new one, never resurrected in place. See
+  scheduled and lifecycled together; disposable by design — containers
+  can restart inside it, but a lost Pod is replaced by its controller,
+  never resurrected. See
   `07-kubernetes/01-pods-deployments-services.md`.
 - **ReplicaSet vs. Deployment** — a ReplicaSet ensures N replicas of a
   Pod template exist; a Deployment manages which ReplicaSet is
@@ -551,7 +572,7 @@ be sparse until more of `01-distributed-systems/` exists.
   application code. See `07-kubernetes/07-networking.md`.
 - **Observability** — the ability to explain a system's behavior from the logs, metrics and traces it emits. See
   `08-observability/01-logging.md`.
-- **Cardinality** — the number of distinct series a metric produces, the product of its label values; the main driver of metrics cost. See
+- **Cardinality** — the number of distinct series a metric produces, at most the product of its label cardinalities; the main driver of metrics cost. See
   `08-observability/02-metrics.md`.
 - **Trace and span** — a span is one timed operation; a trace is the tree of spans sharing a trace ID. See
   `08-observability/03-tracing.md`.

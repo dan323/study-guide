@@ -37,12 +37,12 @@ chapter is written to prevent.
 | EC2 / EBS (ch. 2) | Compute Engine / Persistent Disk | Same model |
 | S3 (ch. 2) | Cloud Storage | **Different** — consistency history and cold-tier retrieval mechanics |
 | RDS (ch. 2) | Cloud SQL | Same model |
-| Aurora (ch. 2) | No direct equivalent; closest is Spanner | **Different** — Spanner is a distinct architecture, not an Aurora clone |
-| Lambda (ch. 3) | Cloud Functions (+ Cloud Run) | Same model, plus a distinct container-native option with no AWS 1:1 match |
+| Aurora (ch. 2) | No direct equivalent; closest is Spanner | **Different** — Spanner is a distinct architecture, not an Aurora clone (its nearest AWS analogue is Aurora DSQL) |
+| Lambda (ch. 3) | Cloud Run functions, formerly Cloud Functions (+ Cloud Run) | Same model, plus a distinct container-native option with no AWS 1:1 match |
 | SQS + SNS + Kinesis (ch. 4) | Pub/Sub | **Different** — one unified service covers what AWS splits across three |
 | CloudFront (ch. 5) | Cloud CDN | **Different** — bound to a global-by-default load balancer, not a standalone distribution |
 | ECS (ch. 6) | Cloud Run | **Different** — no cluster or task-definition concept; deploy a container directly |
-| EKS (ch. 6) | GKE (+ Autopilot) | Same model, and Autopilot goes further toward fully-managed nodes |
+| EKS (ch. 6) | GKE (+ Autopilot) | Same model; Autopilot, like EKS Auto Mode, fully manages nodes |
 
 ## Deep explanation
 
@@ -58,24 +58,28 @@ attached directly at any level of that hierarchy and **inherit
 downward automatically** to everything beneath it. A role granted at
 the Organization level applies to every folder, project, and resource
 under it, by default, without a separate mechanism analogous to an SCP
-being required to make hierarchy-wide grants possible at all.
+being involved (an SCP never grants anything).
 
 <a id="fig-gcp-iam-hierarchy"></a>
-**Figure 6.7.1: GCP's IAM bindings inherit down the resource hierarchy by default; Organization Policies restrict, the same shape as AWS SCPs**
+**Figure 6.7.1: GCP's IAM bindings inherit down the resource hierarchy by default; deny policies cap access, Organization Policies constrain resource configuration**
 
 ```mermaid
 flowchart TD
     Org["Organization<br/>(IAM bindings here inherit everywhere below)"] --> F["Folder"]
     F --> P["Project"]
     P --> R["Resource"]
-    OrgPolicy["Organization Policy<br/>(restricts, like an AWS SCP)"] -.->|"caps the maximum,<br/>doesn't grant"| Org
+    Deny["IAM deny policy /<br/>principal access boundary"] -.->|"caps access,<br/>doesn't grant"| Org
+    OrgPolicy["Organization Policy"] -.->|"constrains how resources<br/>can be configured"| Org
 ```
 
-For the restriction-only, SCP-shaped guardrail, GCP's actual equivalent
-is **Organization Policies** (constraints) — a genuinely separate
-mechanism from IAM role bindings, restricting what's possible regardless
-of any IAM grant, mirroring section 06 chapter 1's explicit-deny-always-
-wins and SCP-caps-the-maximum reasoning almost exactly. The point worth
+For SCP-shaped guardrails, GCP splits the job. **IAM deny policies**
+(a deny overrides any role grant) and **principal access boundary**
+policies (which limit the resources a set of principals is eligible to
+reach) cap access, mirroring section 06 chapter 1's explicit-deny-always-
+wins and SCP-caps-the-maximum reasoning. **Organization Policies**
+(constraints) are a separate mechanism that restricts how resources may
+be configured, not which permissions a principal holds. An SCP covers
+ground that both of these cover on GCP. The point worth
 being precise about in an interview: GCP's default granting mechanism
 is inherently hierarchical, where AWS's is fundamentally flat-per-
 account with hierarchy-wide restriction bolted on separately — the two
@@ -83,23 +87,25 @@ models get to a similar end state, but starting from opposite defaults.
 
 ### Storage and databases: consistency history, cold-tier retrieval, and Spanner
 
-**Cloud Storage** (GCS) has provided strong consistency for all
-operations since its inception — it never went through the eventual-
-consistency era section 06 chapter 2 describes for S3's pre-2020
-history, a genuine point in GCS's favor worth naming precisely rather
-than assuming both object stores share an identical consistency
-history. GCS's cold storage tiers (Nearline, Coldline, Archive) also
-differ from S3's Glacier tiers in a specific, concrete way: all of them
-remain **millisecond-latency accessible** — cheaper cold tiers affect
-cost (a per-GB retrieval fee, a minimum storage duration) but never
-introduce the minutes-to-hours **retrieval delay** S3 Glacier's colder
-tiers impose. Treating GCS Archive as if it needed the same "restore
-before you can read it" step as Glacier is a concrete, checkable
-mistake.
+**Cloud Storage** (GCS) provides strong consistency for object reads
+after writes and deletes, and for listings. Its history differs from
+S3's (section 06 chapter 2): read-after-write was strong early on, while
+listings were eventually consistent until Google moved the metadata to
+Spanner, still years before S3's 2020 change. One caveat remains:
+publicly readable objects that are cached can be served stale until the
+cache lifetime expires. GCS's cold storage tiers (Nearline, Coldline,
+Archive) also differ from S3's Glacier tiers in a specific, concrete
+way: all of them remain **millisecond-latency accessible** — cheaper
+cold tiers affect cost (a per-GB retrieval fee, a minimum storage
+duration) but never introduce the minutes-to-hours **retrieval delay**
+S3 Glacier's colder tiers impose. Treating GCS Archive as if it needed
+the same "restore before you can read it" step as Glacier is a concrete,
+checkable mistake.
 
 **Cloud SQL** is a direct RDS equivalent — the same managed, single-node
-relational engine model. **Cloud Spanner** has no direct AWS
-equivalent at all, and is not simply "Aurora but on GCP": Spanner is a
+relational engine model. **Cloud Spanner** is not "Aurora but on GCP";
+the closest AWS analogue is **Aurora DSQL**, not classic Aurora, and the
+two differ in SQL compatibility and design. Spanner is a
 globally-distributed relational database that achieves external
 consistency (linearizable transactions, even across regions) using
 **TrueTime**, an API exposing a bounded clock-uncertainty interval
@@ -141,15 +147,13 @@ flowchart TD
     end
 ```
 
-What GCP does **not** have a clean first-party equivalent for is
-Kinesis's specific shape — a strictly-ordered, explicitly-sharded log
-built for high-throughput, multi-consumer-group replay in the exact
-Kafka-like sense section 02 chapter 1 describes. Pub/Sub supports
-ordering keys, but a workload genuinely needing Kafka-style partitioned-
-log semantics on GCP typically means running Kafka itself (self-managed
-or via a managed third-party offering) rather than reaching for a
-native GCP-branded Kinesis equivalent — worth stating honestly rather
-than forcing a mapping that doesn't really exist.
+What Pub/Sub is **not** is Kinesis's specific shape — a strictly-ordered,
+explicitly-sharded log built for high-throughput, multi-consumer-group
+replay in the Kafka-like sense section 02 chapter 1 describes. Pub/Sub
+supports ordering keys and replay, but a workload genuinely needing
+Kafka-style partitioned-log semantics on GCP should use **Google Cloud
+Managed Service for Apache Kafka** (or run Kafka itself) rather than
+treat Pub/Sub as a drop-in Kinesis equivalent.
 
 ### Networking: global-by-default, and what that means for CDN
 
@@ -172,18 +176,18 @@ front of it.
 **GKE** (Google Kubernetes Engine — the platform Kubernetes itself
 originated from) is a direct EKS equivalent: a managed control plane,
 with worker nodes from standard node pools. **GKE Autopilot** goes a
-step further than EKS's Fargate profiles by managing node
-provisioning, sizing, and patching entirely, billing per-Pod resource
-request rather than per-node — further along the "serverless
-Kubernetes" spectrum than EKS's current Fargate option. **Cloud Run**
+step further than standard node pools by managing node provisioning,
+sizing, and patching entirely, typically billing per-Pod resource
+request rather than per-node — comparable in what it manages to EKS Auto
+Mode (which bills for the underlying instances). **Cloud Run**
 fills the role ECS fills relative to EKS — a simpler container platform
 for teams that don't need Kubernetes's full object model — but with a
 distinct shape of its own: there's no cluster or task-definition
 concept at all; you deploy a container image directly, Cloud Run scales
 it (including to zero) based on incoming HTTP request concurrency, with
 no AWS service mapping onto it quite as directly as GKE maps onto EKS
-(AWS App Runner is the closest analog, though it isn't part of this
-handbook's core AWS service list).
+(Amazon ECS Express Mode is the closest analog; AWS App Runner, which
+used to fill this slot, is closed to new customers).
 
 ## Tradeoffs
 
@@ -191,7 +195,7 @@ handbook's core AWS service list).
 |---|---|---|
 | Treating "same name category, different cloud" as identical | Faster to reason about, transfers most of section 06's material directly | Wrong for IAM's hierarchy model, S3-vs-GCS consistency/retrieval, Aurora-vs-Spanner, and the messaging split |
 | Learning GCP's actual distinguishing mechanics (TrueTime, hierarchy inheritance, unified Pub/Sub) | Correct, defensible answers on the genuinely different services | More to learn than a pure name-substitution mental model |
-| Assuming Kinesis has a native GCP equivalent | None — this assumption is simply incorrect | Leads to proposing a service that doesn't exist as described |
+| Assuming Pub/Sub is GCP's Kinesis | None — the two have different shapes | Misses partitioned-log semantics; use Managed Service for Apache Kafka when you need them |
 
 ## When you would NOT need this chapter's distinctions at all
 
@@ -215,8 +219,8 @@ well is unnecessary specificity.
   actually solve?
 - Why doesn't GCP need a separate SNS-equivalent alongside Pub/Sub the
   way AWS pairs SNS with SQS for durable fan-out?
-- What does GCP not have a direct, native equivalent to among AWS's
-  messaging services, and what would you actually reach for instead?
+- Which of AWS's messaging services has a shape Pub/Sub does not match,
+  and what would you actually reach for instead?
 - Why is Cloud CDN "part of the load balancer" on GCP rather than a
   standalone product the way CloudFront is on AWS?
 
@@ -229,8 +233,8 @@ well is unnecessary specificity.
   Spanner's model or a quorum-replicated single-region design (Aurora's
   shape) actually satisfy the requirement, and why?"
 - "Explain why an AWS engineer moving to a GCP-based team might
-  mistakenly under-provision an Organization Policy, assuming IAM role
-  bindings alone provide the same guardrail an SCP would."
+  mistakenly leave out IAM deny policies and Organization Policies,
+  assuming IAM role bindings alone provide the guardrail an SCP would."
 - "A workload needs Kafka-style ordered, replayable, multi-consumer-
   group streaming on GCP. Walk through why Pub/Sub alone doesn't fully
   cover this and what you'd actually deploy."
@@ -243,7 +247,7 @@ well is unnecessary specificity.
   delay when they remain millisecond-accessible.
 - Missing that GCP IAM policy bindings inherit down the resource
   hierarchy by default, unlike AWS's flatter per-account model.
-- Assuming Kinesis has a clean, native one-to-one GCP equivalent.
+- Treating Pub/Sub as a one-to-one Kinesis equivalent.
 - Treating Cloud CDN as an independently provisioned resource rather
   than a property of GCP's global load balancer.
 
@@ -254,22 +258,24 @@ well is unnecessary specificity.
   GCP counterpart.
 - Cannot explain why GCP's IAM inheritance model differs from AWS's
   SCP-as-bolt-on model.
-- Proposes a native GCP Kinesis equivalent that doesn't actually exist.
+- Proposes Pub/Sub for partitioned-log semantics without noting how it
+  differs, or without knowing GCP offers managed Kafka.
 
 ## Key Takeaways
 
 - Most of section 06's AWS material transfers to GCP as a direct name
-  substitution (EC2↔Compute Engine, RDS↔Cloud SQL, Lambda↔Cloud
-  Functions, EKS↔GKE) — but not all of it.
+  substitution (EC2↔Compute Engine, RDS↔Cloud SQL, Lambda↔Cloud Run
+  functions, EKS↔GKE) — but not all of it.
 - GCP IAM's resource hierarchy inherits policy bindings downward by
-  default; Organization Policies, not IAM bindings, are GCP's actual
-  SCP-shaped restriction mechanism.
+  default; SCP-shaped guardrails are split between IAM deny and
+  principal access boundary policies (access) and Organization Policies
+  (resource configuration).
 - Cloud Spanner is a distinct, globally-consistent architecture built
-  on TrueTime, not an Aurora equivalent — there is no direct AWS
-  service that does what Spanner does.
+  on TrueTime, not an Aurora equivalent — the closest AWS analogue is
+  Aurora DSQL.
 - Pub/Sub unifies what AWS splits across SNS and SQS (each subscription
-  is natively durable), but has no clean native equivalent to Kinesis's
-  sharded, ordered, multi-consumer-group log.
+  is natively durable), but is not a sharded, ordered log like Kinesis;
+  for that, GCP offers Managed Service for Apache Kafka.
 - GCP's networking (and by extension Cloud CDN) is global by default;
   AWS's is regional by default with global reach added via a separate
   service (CloudFront) — a real philosophical difference, not just a

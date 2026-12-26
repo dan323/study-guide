@@ -58,10 +58,12 @@ than a scan through every document's content — precisely the same
 performance principle as any other index (chapter 4), applied to a
 fundamentally different access pattern than key equality or range lookup.
 Before terms are indexed, they go through an **analysis** pipeline —
-tokenization (splitting text into individual terms), lowercasing,
-stemming (reducing words to a root form, so "running" and "ran" both
-index as "run"), and stop-word removal (discarding extremely common,
-low-information words like "the" or "and") — and the specific analyzer
+tokenization (splitting text into individual terms), lowercasing, and,
+if the analyzer is configured for them, stemming (reducing words to a root
+form, so "running" and "runs" both index as "run") and stop-word removal
+(discarding extremely common, low-information words like "the" or "and").
+The default `standard` analyzer does neither of the last two. The specific
+analyzer
 configuration used at index time fundamentally determines what queries
 can later match, which is why changing an analyzer's configuration
 typically requires re-indexing existing documents from scratch rather than
@@ -110,11 +112,13 @@ section 01 chapter 8's hash partitioning applied to search documents,
 with the number of primary shards for an index fixed at creation time
 (a direct instance of that chapter's warning about resharding cost: unlike
 Redis Cluster's slot-based approach or true consistent hashing,
-Elasticsearch's primary shard count cannot be changed after index
-creation without reindexing entirely into a new index with a different
-shard count — a specific, concrete operational constraint worth knowing
-precisely, since choosing shard count too small or too large upfront is a
-common, hard-to-reverse mistake). Each shard is additionally replicated
+Elasticsearch's primary shard count cannot be changed in place. The
+`_split` and `_shrink` APIs can build a new index with a multiple or a
+factor of the original count from a write-blocked source without
+reindexing documents; any other count requires a full reindex — a
+specific, concrete operational constraint worth knowing precisely, since
+choosing shard count too small or too large upfront is a common, costly
+mistake). Each shard is additionally replicated
 (section 01 chapter 7's replication, applied here) to one or more replica
 shards for both durability and read-throughput scaling, with a query
 against an index scattered across all its shards and results merged and
@@ -128,9 +132,13 @@ chapter, now applied concretely to search infrastructure.
 A newly indexed document is not immediately searchable — Elasticsearch
 buffers new documents in memory and periodically (by default, once per
 second) performs a **refresh**, which makes an in-memory segment visible
-to search without yet fully persisting it to disk (that durability step,
-a full **flush**, happens separately and less frequently, backed by a
-translog conceptually equivalent to chapter 1's write-ahead log). This
+to search without yet committing it to disk as part of the index (that
+step, a full **flush**, happens separately and less frequently).
+Durability does not wait for either one: a translog conceptually
+equivalent to chapter 1's write-ahead log is fsynced, by default, before
+each indexing request is acknowledged. (Also by default, a shard that has
+had no searches for 30 seconds stops refreshing every second until a
+search arrives.) This
 means Elasticsearch is, by design, **near-real-time**, not instantaneous
 — a document indexed right now will typically not appear in search
 results until the next refresh cycle completes, a small but real and
@@ -171,7 +179,7 @@ primary store.
 | Decision | Gains | Costs |
 |---|---|---|
 | Inverted index (vs. a B-tree) | Efficient free-text term lookup and relevance ranking | Poor fit for exact-match/range queries a B-tree handles better; requires a defined analysis pipeline |
-| Choosing shard count at index creation | Predictable per-shard size and query fan-out | Cannot be changed later without reindexing into a new index |
+| Choosing shard count at index creation | Predictable per-shard size and query fan-out | Cannot be changed in place; needs `_split`, `_shrink`, or a reindex into a new index |
 | Near-real-time refresh (default ~1s) | Balances indexing throughput against search freshness | A document isn't searchable the instant it's indexed — a real, bounded consistency gap |
 | Using Elasticsearch as a read model, not a primary store | Losing the index is recoverable by reindexing; keeps transactional guarantees with an authoritative primary store | Requires building and maintaining a synchronization pipeline (CDC or event-driven) |
 
@@ -193,8 +201,8 @@ large, loosely-structured text data is a genuine, present requirement.
   differently from a B-tree?
 - How does BM25 relevance scoring work, at a conceptual level, and why is
   search "ranked" rather than simply "matched"?
-- Why can't you change an Elasticsearch index's primary shard count after
-  creation, and what does this imply for capacity planning?
+- Why can't you change an Elasticsearch index's primary shard count in
+  place, and what does this imply for capacity planning?
 - What does "near-real-time" mean in Elasticsearch specifically, and what
   causes the delay between indexing a document and it becoming
   searchable?
@@ -213,6 +221,7 @@ large, loosely-structured text data is a genuine, present requirement.
 - "An Elasticsearch index was created with too few shards for its actual
   data volume, and queries are now slow. What are your remediation
   options, given that shard count can't be changed on an existing index?"
+  (Expected: split into a new index, or reindex, then switch an alias.)
 - "Explain, precisely, how BM25 avoids over-rewarding a document that
   simply repeats a search term many times."
 
@@ -224,7 +233,8 @@ large, loosely-structured text data is a genuine, present requirement.
 - Assuming a newly indexed document is immediately searchable, without
   accounting for the refresh interval.
 - Choosing shard count without capacity planning, then discovering it
-  can't be changed without a full reindex.
+  can't be changed in place, only by splitting, shrinking, or reindexing
+  into a new index.
 - Using Elasticsearch as the sole source of truth for data that can't be
   reconstructed from another authoritative source.
 
@@ -249,7 +259,7 @@ large, loosely-structured text data is a genuine, present requirement.
   term frequency, inverse document frequency, and field-length
   normalization), not merely filtered, which is the key conceptual
   difference from every other database in this section.
-- Data is sharded (with a shard count fixed at index creation) and
+- Data is sharded (with a shard count that can't be changed in place) and
   replicated, and query fan-out across shards reintroduces section 01
   chapter 2's tail-latency amplification concretely.
 - Elasticsearch is near-real-time, not instantaneous — a refresh interval

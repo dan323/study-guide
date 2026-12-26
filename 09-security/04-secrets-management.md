@@ -68,10 +68,13 @@ For signing keys, publish the new public key before signing with it.
 
 ### When one leaks
 
-Rotate first. Removing the line from Git does not help: history, clones,
-and caches keep it. Then check the audit logs for use, and only then work
-out how it got there. Pre-commit and server-side scanning stop many leaks
-before they happen.
+Revoke first, accepting some disruption: the overlap above is for planned
+rotation, and would leave a leaked credential working. Issue a replacement,
+end sessions opened with the old one, and stop trusting a leaked signing key
+immediately. Removing the line from Git does not help: history, clones, and
+caches keep it. Then check the audit logs for use, and only then work out
+how it got there. Pre-commit and server-side scanning stop many leaks before
+they happen.
 
 ## Tradeoffs
 

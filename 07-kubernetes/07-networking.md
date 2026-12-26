@@ -100,8 +100,10 @@ General DNS failure modes are in section 04 chapter 5.
 
 By default every Pod can reach every other, across namespaces. A
 **NetworkPolicy** selects Pods and lists the allowed ingress or egress.
-Once any policy selects a Pod for a direction, everything not listed in
-that direction is denied; policies are additive. Two traps: the CNI
+Once any policy selects a Pod for a direction, TCP, UDP and (where the
+plugin supports it) SCTP traffic not listed in that direction is denied;
+what happens to other protocols such as ICMP depends on the plugin.
+Policies are additive. Two traps: the CNI
 plugin must enforce policies, or they are accepted and silently ignored;
 and a default-deny egress policy blocks DNS unless you allow it. Also,
 policies do not block traffic to a Pod from the node it runs on.
@@ -126,8 +128,13 @@ configures a **data plane** of proxies, either a sidecar per Pod or a
 shared per-node proxy (Istio's ambient mode, with optional L7 proxies),
 which trades per-Pod isolation for lower overhead.
 
+The mesh covers only what it captures and what its policy requires. Istio
+sidecars do not capture UDP or ICMP, and in the default permissive mode they
+also accept plaintext from clients outside the mesh; require strict mutual
+TLS where that matters.
+
 <a id="fig-service-mesh-sidecar"></a>
-**Figure 7.7.4: in a sidecar mesh, proxies carry and secure all traffic, configured by a central control plane**
+**Figure 7.7.4: in a sidecar mesh, proxies carry and secure the traffic the mesh captures, configured by a central control plane**
 
 ```mermaid
 flowchart TD

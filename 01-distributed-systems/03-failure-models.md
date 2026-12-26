@@ -195,9 +195,11 @@ solution even looks like.
 In 1985, Fischer, Lynch, and Paterson proved a result (widely known by
 their initials, "FLP") that formalizes exactly this problem: **in a
 purely asynchronous system where messages can be arbitrarily delayed (but
-not lost or corrupted), it is impossible to guarantee that a set of
-processes will reach consensus in bounded time, even if only a single
-process may crash.**
+not lost or corrupted), no deterministic protocol can guarantee that a set
+of processes will ever reach consensus, even if only a single process may
+crash.** The word *deterministic* matters: randomized protocols (Ben-Or's,
+for example) get around the result by settling for termination with
+probability 1 instead of guaranteed termination.
 
 The intuitive shape of the proof: in an asynchronous system, you can never
 distinguish "that process is dead" from "that process's next message is
@@ -208,7 +210,8 @@ selectively delays exactly the messages that would let the algorithm
 converge — always making it *look* like progress is about to happen while
 never actually letting it complete. The result doesn't say consensus is
 impossible in practice (real systems reach consensus constantly, and do so
-safely) — it says you cannot have an algorithm that is simultaneously:
+safely) — it says you cannot have a deterministic algorithm that is
+simultaneously:
 
 1. **Safe** — never produces an incorrect result (no two nodes ever decide
    differently).
@@ -434,7 +437,7 @@ settings; use crash-fault-tolerant consensus (Raft/Paxos) everywhere else.
 - Reaching for Byzantine fault tolerance inside a fully trusted internal
   environment where crash-fault tolerance is sufficient and far cheaper.
 - Believing FLP means "distributed consensus doesn't work in practice" —
-  it means no algorithm can guarantee both safety and termination in a
+  it means no deterministic algorithm can guarantee both safety and termination in a
   purely asynchronous model; real systems relax the asynchrony assumption,
   not the safety guarantee.
 
@@ -461,8 +464,8 @@ settings; use crash-fault-tolerant consensus (Raft/Paxos) everywhere else.
   general, most expensive to tolerate); most production systems should
   assume crash-recovery, not Byzantine, unless operating in a genuinely
   adversarial or zero-trust environment.
-- The FLP impossibility result proves that no algorithm can simultaneously
-  guarantee safety, liveness, fault tolerance, and full asynchrony; real
+- The FLP impossibility result proves that no deterministic algorithm can
+  simultaneously guarantee safety, liveness, fault tolerance, and full asynchrony; real
   consensus systems relax liveness under worst-case conditions while
   preserving safety always.
 - Failure detectors provide a best-effort, tunable tradeoff between

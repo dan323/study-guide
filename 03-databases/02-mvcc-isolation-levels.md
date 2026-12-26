@@ -130,6 +130,13 @@ every anomaly including write skew. This is the only level that fully
 delivers on the "as if it ran alone" intuition most engineers implicitly
 assume weaker levels also provide, which they do not.
 
+One important caveat on the name: Oracle's `SERIALIZABLE` is actually
+snapshot isolation, and it still allows write skew. There you have to
+protect the invariant explicitly, for example by locking the rows it
+depends on with `SELECT ... FOR UPDATE`, by locking a common parent row
+when the conflicting rows don't exist yet, or by expressing it as a
+database constraint.
+
 ### MVCC: how strong isolation avoids blocking readers
 
 Under **multi-version concurrency control**, a write does not overwrite
@@ -180,12 +187,15 @@ readers must skip past. PostgreSQL's **VACUUM** process is exactly this
 garbage collector, and understanding that VACUUM exists *because of* MVCC
 (rather than as an unrelated maintenance chore) is a concrete, practical
 piece of knowledge worth having explicitly: a long-running transaction
-that never commits (or a replication slot that never advances) prevents
-VACUUM from reclaiming dead tuples it might still need to preserve for that
-transaction's snapshot, and this is a very common, very real cause of
+that never commits (or a standby reporting an old snapshot back through
+`hot_standby_feedback`) prevents VACUUM from reclaiming dead tuples it
+might still need to preserve for that snapshot. This is a very common, very real cause of
 production Postgres performance degradation — table and index bloat from
 a stuck long-running transaction — that's directly explained by the MVCC
-mechanics in this chapter.
+mechanics in this chapter. An inactive replication slot still holding an
+`xmin` (check `pg_replication_slots`), for example one left behind by a
+standby that used `hot_standby_feedback`, can block VACUUM in the same
+way.
 
 ### Serializable isolation, implemented without pure locking
 
@@ -257,8 +267,10 @@ you do.
 - "Your production Postgres database has developed severe table bloat and
   degraded query performance over the past week, with no obvious increase
   in write volume. Walk me through your investigation, connecting it back
-  to MVCC." (Expected: check for a long-running transaction or a stalled
-  replication slot preventing VACUUM from reclaiming dead tuples.)
+  to MVCC." (Expected: check for a long-running or prepared transaction, a
+  standby's `hot_standby_feedback`, or an inactive replication slot still
+  holding an `xmin` (check `pg_replication_slots`), preventing VACUUM from
+  reclaiming dead tuples.)
 - "Your team just switched a critical transaction to Serializable
   isolation, and you're now seeing a small but nonzero rate of transaction
   failures under concurrent load. Is this a regression? What should the
@@ -306,8 +318,8 @@ you do.
   transaction.
 - Write skew is a subtler anomaly than simple row-level conflicts: two
   transactions can each individually appear valid while their combination
-  violates an invariant, and only Serializable isolation reliably prevents
-  it.
+  violates an invariant, and only true Serializable isolation reliably
+  prevents it (Oracle's level of that name does not).
 - Serializable Snapshot Isolation achieves full serializability without
   locking every row by detecting dangerous read/write dependency cycles
   among concurrent transactions and aborting one side — which means using

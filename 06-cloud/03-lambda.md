@@ -40,7 +40,10 @@ which is exactly Lambda's concurrency model.
 
 A Lambda function is handler code plus configuration (allocated memory,
 which proportionally determines CPU and network bandwidth; a timeout up
-to 15 minutes). How it gets invoked, and what happens if it fails,
+to 30 minutes on default compute; Lambda Managed Instances allow up to
+90 minutes for asynchronous and event source mapping invocations, and
+durable functions can span up to a year across many invocations). How it
+gets invoked, and what happens if it fails,
 depends entirely on which of three invocation models the triggering
 event source uses:
 
@@ -71,7 +74,8 @@ propagate straight back to the caller, who is responsible for any retry.
 hands the event to a queue Lambda manages internally and returns
 immediately to the source; Lambda retries a failing invocation on its
 own schedule and, after exhausting retries, can route the event to a
-dead-letter queue or an explicit on-failure destination — directly the
+dead-letter queue or an explicit on-failure destination (if neither is
+configured, the event is simply discarded) — directly the
 same dead-letter and poison-event handling covered in section 02
 chapter 4, just implemented as a managed feature rather than something
 you build yourself. **Poll-based** sources (SQS, Kinesis, DynamoDB
@@ -80,7 +84,10 @@ batches from the source and invokes the function with each batch,
 tracking checkpoints/offsets and managing how many parallel pollers run
 against the source — the function never gets invoked "at" a rate the
 source dictates directly, it's mediated entirely by Lambda's own poller
-concurrency.
+concurrency. With these sources, one failed record fails the whole batch
+by default, so records that already succeeded are processed again; enable
+`ReportBatchItemFailures` and return the failed item IDs to retry only
+those.
 
 ### The execution environment lifecycle, and where cold starts actually come from
 
@@ -156,9 +163,13 @@ When invocation demand exceeds available concurrency, the function is
 **throttled** (an explicit 429-style error) — a synchronous caller sees
 that error directly and must handle its own retry; an asynchronous
 invocation is retried automatically by Lambda's internal queue; a
-poll-based source simply isn't scaled up further by the managed poller,
-which is a natural form of backpressure rather than an explicit error at
-all.
+poll-based source sees no error from the caller's side, but it is not
+harmless. With SQS, a throttled batch returns to the queue with a higher
+receive count, so healthy messages can end up in the dead-letter queue:
+set `maxReceiveCount` to at least 5, make the visibility timeout about
+six times the function timeout, and limit the event source mapping with
+its maximum concurrency setting. With Kinesis, records that stay blocked
+past the stream's retention are lost.
 
 ### Execution role and shared code via layers
 
@@ -202,7 +213,7 @@ class selection), applied to the compute layer.
 
 | Decision | Gains | Costs |
 |---|---|---|
-| Lambda | Zero idle cost, scales to zero and to very high concurrency automatically, no server management | Cold starts, 15-minute max execution, per-invocation cost exceeds always-on compute at sustained high/predictable load |
+| Lambda | Zero idle cost, scales to zero and to very high concurrency automatically, no server management | Cold starts, 30-minute max per invocation on default compute, per-invocation cost exceeds always-on compute at sustained high/predictable load |
 | Provisioned concurrency | Eliminates cold start for latency-sensitive paths | Billed continuously for reserved capacity — reintroduces the idle-cost Lambda otherwise avoids |
 | Reserved concurrency | Guarantees a function's capacity slice; caps its blast radius on the shared account pool | Reduces the concurrency pool available to every other function by that reserved amount |
 | Always-on compute (EC2/ECS) at sustained high load | Cheaper per unit of steady, predictable throughput | Pays for provisioned capacity even during idle/low-traffic periods |
@@ -210,18 +221,18 @@ class selection), applied to the compute layer.
 ## When you would NOT reach for Lambda
 
 Lambda is a poor fit for processes that genuinely need to run longer
-than its 15-minute hard execution cap (a long batch job, a persistent
-streaming consumer holding open state), for workloads needing
-consistently low latency on every single request without the ongoing
-cost of provisioned concurrency, for workloads needing specialized
-hardware Lambda doesn't support well, and — the case covered above —
-for sustained, high, predictable throughput, where a right-sized
+than the 30-minute per-invocation cap of default compute (a long batch
+job, a persistent streaming consumer holding open state), for workloads
+needing consistently low latency on every single request without the
+ongoing cost of provisioned concurrency, for workloads needing
+specialized hardware Lambda doesn't support well, and — the case covered
+above — for sustained, high, predictable throughput, where a right-sized
 always-on fleet is simply cheaper. The pattern across all of these is
-the same: Lambda's value proposition is specifically bursty, unpredictable,
-or intermittent demand; reaching for it by default for a workload with
-none of those characteristics trades away cost or latency for a
-"serverless" label that isn't buying anything for that specific shape
-of traffic.
+the same: Lambda's value proposition is specifically bursty,
+unpredictable, or intermittent demand; reaching for it by default for a
+workload with none of those characteristics trades away cost or latency
+for a "serverless" label that isn't buying anything for that specific
+shape of traffic.
 
 ## Common Interview Questions
 
@@ -278,14 +289,16 @@ of traffic.
   synchronous, asynchronous, and poll-based invocation.
 - Treats Lambda as strictly cheaper than always-on compute in every
   scenario, with no mention of the sustained-high-throughput crossover.
-- Proposes Lambda for a workload requiring more than 15 minutes of
-  continuous execution without acknowledging the hard limit.
+- Proposes Lambda for a workload requiring more than 30 minutes of
+  continuous execution without acknowledging the 30-minute limit of
+  default compute.
 
 ## Key Takeaways
 
 - Invocation model determines failure handling: synchronous invocations
   push retry responsibility to the caller; asynchronous invocations
-  retry automatically via an internal queue and dead-letter destination;
+  retry automatically via an internal queue, and drop the event after
+  that unless a dead-letter queue or on-failure destination is set;
   poll-based sources are mediated by Lambda's own managed poller.
 - Cold starts come from the Init phase (runtime startup, module-level
   code) on a fresh execution environment; warm invocations reuse a

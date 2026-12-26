@@ -40,7 +40,7 @@ section 02 chapter 5), backfill history, and reconcile continuously. Naive
 dual writes from the application diverge on partial failure.
 
 <a id="fig-migration-phases"></a>
-**Figure 11.5.2: each phase is verified and reversible before the next**
+**Figure 11.5.2: each phase is verified and reversible until the old system is deleted**
 
 ```mermaid
 flowchart LR

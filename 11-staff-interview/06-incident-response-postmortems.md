@@ -18,7 +18,8 @@ public, and the investigation waits until the fire is out.
 Declare early. Give clear roles: an **incident commander** who coordinates,
 people who operate, and someone who communicates. **Mitigate before
 diagnosing**: roll back, disable a flag (section 05 chapter 8), shed load,
-or fail over.
+or fail over. If none of these applies, diagnose only as far as needed to find
+a mitigation, and leave the root cause for afterwards.
 
 <a id="fig-incident-lifecycle"></a>
 **Figure 11.6.1: restore service first; find causes after**
@@ -76,7 +77,7 @@ structure.
 
 ## Common Mistakes
 
-- Debugging while users are still affected.
+- Hunting for the root cause while a mitigation is available and users are still affected.
 - Everyone investigating, nobody coordinating.
 - Blaming a person.
 - Actions with no owner.

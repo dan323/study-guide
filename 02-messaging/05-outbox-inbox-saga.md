@@ -176,7 +176,9 @@ never actually executes twice, even though the message was delivered
 twice. This is the general-purpose deduplication-table technique from
 chapter 3, specifically packaged to be transactionally consistent with the
 consumer's own state changes, rather than a separate, potentially
-inconsistent tracking mechanism.
+inconsistent tracking mechanism. Make the event ID a unique key: two
+concurrent deliveries can both pass the check, but the second insert then
+fails and its whole transaction, state change included, rolls back.
 
 ### The saga pattern
 
