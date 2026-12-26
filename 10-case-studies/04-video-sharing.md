@@ -110,6 +110,8 @@ CREATE TABLE videos (
     visibility   text NOT NULL CHECK (visibility IN ('public', 'private')),
     generation   int NOT NULL DEFAULT 1,  -- bumped on every re-encode
     manifest_key text,
+    manifest_generation int NOT NULL DEFAULT 0,  -- what manifest_key points at
+    manifest_rank       int NOT NULL DEFAULT 0,  -- 0 none, 1 early, 2 full
     created_at   timestamptz NOT NULL DEFAULT now()
 );
 
@@ -122,10 +124,12 @@ CREATE TABLE uploads (
     object_key        text NOT NULL,
     storage_upload_id text,
     part_size         bigint NOT NULL,
+    parts             jsonb,           -- the client's part numbers and ETags
     state             text NOT NULL CHECK (state IN
                       ('initiating', 'open', 'completing', 'completed', 'aborted')),
     updated_at        timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (owner_id, idempotency_key)
+    UNIQUE (owner_id, idempotency_key),
+    CHECK (state <> 'completing' OR parts IS NOT NULL)
 );
 
 CREATE TABLE transcode_tasks (
@@ -134,21 +138,28 @@ CREATE TABLE transcode_tasks (
     rendition   text NOT NULL,   -- '360p', '720p', 'audio', 'split', 'package'
     chunk_no    int NOT NULL,
     state       text NOT NULL CHECK (state IN
-                ('blocked', 'pending', 'leased', 'done', 'failed')),
-    priority    int NOT NULL,
+                ('blocked', 'pending', 'leased', 'done', 'failed', 'skipped')),
+    priority    int NOT NULL,   -- 100 high tier, 10 normal tier
+    pending_since timestamptz,  -- set when the task becomes pending
     lease_token bigint NOT NULL DEFAULT 0,
     lease_until timestamptz,
     attempts    int NOT NULL DEFAULT 0,
     output_key  text,
-    PRIMARY KEY (video_id, generation, rendition, chunk_no)
+    PRIMARY KEY (video_id, generation, rendition, chunk_no),
+    CHECK (state <> 'pending' OR pending_since IS NOT NULL)
 );
+CREATE INDEX ON transcode_tasks (priority DESC, pending_since)
+    WHERE state = 'pending';
+CREATE INDEX ON transcode_tasks (lease_until) WHERE state = 'leased';
 
 CREATE TABLE outbox (
     event_id     uuid PRIMARY KEY,
     event_type   text NOT NULL,
     payload      jsonb NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
     published_at timestamptz
 );
+CREATE INDEX ON outbox (created_at) WHERE published_at IS NULL;
 
 CREATE TABLE view_counts (
     video_id     uuid NOT NULL,
@@ -156,6 +167,13 @@ CREATE TABLE view_counts (
     partition_id int NOT NULL,   -- event log partition that produced the row
     views        bigint NOT NULL,
     PRIMARY KEY (video_id, window_start, partition_id)
+);
+
+CREATE TABLE view_counts_hourly (   -- old windows, rolled up
+    video_id   uuid NOT NULL,
+    hour_start timestamptz NOT NULL,
+    views      bigint NOT NULL,
+    PRIMARY KEY (video_id, hour_start)
 );
 ```
 
@@ -196,7 +214,10 @@ URLs (multipart upload). The application server handles only control calls.
 In S3, parts are 5 MiB to 5 GiB (the last may be smaller) with at most
 10,000 per upload, so choose `part_size` as the larger of 8 MiB and
 `size / 10,000` rounded up. A 600 MB file is 72 parts of 8 MiB. To resume,
-the client asks which parts exist and sends only the missing ones.
+the client asks which parts exist and sends only the missing ones. It also
+keeps its own list of part numbers and ETags, because S3 says not to build
+the completion request from a part listing. A part whose ETag the client has
+lost is uploaded again.
 
 <a id="fig-cs-video-resumable-upload"></a>
 **Figure 10.4.2: resumable multipart upload with a recoverable completion state**
@@ -217,7 +238,7 @@ sequenceDiagram
     API-->>C: presigned URLs
     C->>S: PUT parts in parallel, retry failed parts
     C->>API: complete (part list)
-    API->>DB: state open to completing
+    API->>DB: state open to completing, save part list
     API->>S: complete multipart upload
     API->>DB: one transaction, completed + processing + outbox row
     API-->>C: accepted
@@ -234,16 +255,27 @@ The order matters at both ends:
   `UPDATE uploads SET storage_upload_id = $2, state = 'open' WHERE
   upload_id = $1 AND state = 'initiating'`. A caller that updates zero rows
   aborts its own storage upload.
-- **Completion.** `completing` is a pending state, not a done marker. A
-  reconciler picks up rows stuck there, checks whether the object exists,
-  and either runs the final transaction or retries the storage call. The
+- **Completion.** `completing` is a pending state, not a done marker. The
+  same update that enters it saves the part list: `SET state = 'completing',
+  parts = $2 ... WHERE upload_id = $1 AND state = 'open'`. A reconciler picks
+  up rows stuck there, checks whether the object exists, and either runs the
+  final transaction or retries the storage call with the saved list. The
   final transaction is conditional on `state = 'completing'`, so two
-  finishers produce one outbox row.
+  finishers produce one outbox row. It moves the video to `processing` only
+  from `uploading`, so it cannot revive a removed video.
+- **Rejected completion.** Not every storage error is worth retrying. If
+  storage rejects the list (`InvalidPart`, `InvalidPartOrder`,
+  `EntityTooSmall`), return the row to `open`, conditional on `completing`
+  and the same saved list, and tell the client to fix its parts. If storage
+  no longer knows the upload (`NoSuchUpload`), check for the object again,
+  because another finisher may have just completed it. If there is none,
+  mark the upload `aborted`.
 
 The outbox pattern (section 02
 chapter 5) gets the "start encoding" event out without a dual write. It can
 be delivered more than once. The consumer inserts tasks under their primary
-key with `ON CONFLICT DO NOTHING`.
+key with `ON CONFLICT DO NOTHING`, and ignores an event for a video that has
+failed, been removed or already published that generation in full.
 
 **Cost:** more client logic, CORS and URL-expiry handling, and abandoned
 parts that are billed until removed. Add a lifecycle rule that aborts
@@ -270,10 +302,10 @@ avoids audible gaps at chunk joins.
 ```mermaid
 flowchart TD
     Src["Source object"] --> Split["split and probe"]
-    Split --> Low["360p tasks<br/>(high priority)"]
-    Split --> High["240p, 480p, 720p, 1080p tasks"]
-    Split --> Aud["audio task"]
-    Low --> P1["package and publish<br/>early manifest"]
+    Split --> Low["360p tasks<br/>(high tier)"]
+    Split --> High["240p, 480p, 720p, 1080p tasks<br/>(normal tier)"]
+    Split --> Aud["audio task<br/>(high tier)"]
+    Low --> P1["package and publish<br/>early manifest (high tier)"]
     Aud --> P1
     High --> P2["package and publish<br/>full manifest"]
     P1 --> P2
@@ -284,9 +316,13 @@ A fleet of 50,000 cores covers the 35,000-core average but not the peak of
 (104,000 - 50,000) x 14,400 = 7.8e8 core-seconds. If off-peak arrivals are
 about 20,000 cores' worth, the spare 30,000 cores drain it in about 7 hours.
 That is unacceptable for a creator waiting to publish, but acceptable for
-1080p. So schedule by priority: assume 360p costs 1 core-second per source
-second, which is about 10,400 cores at peak and always fits. The early
-publish becomes possible without buying peak capacity.
+1080p. So schedule in two tiers. Everything the early manifest needs (split,
+360p, audio and early packaging) goes in the high tier, as does the short
+full packaging task. The other renditions are normal. Assume 360p costs 1
+core-second per source second, which is about 10,400 cores at peak. Split,
+audio and packaging add some more (measure it), and the tier still fits well
+inside 50,000. The early publish becomes possible without buying peak
+capacity.
 
 The delay is still chunk time plus queueing plus packaging. Autoscale on the
 age of the oldest pending task, not on CPU
@@ -295,8 +331,11 @@ Preemptible instances suit this work because tasks are short and repeatable.
 
 **Cost:** a task graph with its own state, more small objects, and encoder
 settings that must force aligned keyframes and consistent quality across
-chunks. Very short videos should skip splitting. Priorities can starve the
-high renditions, so age tasks upward.
+chunks. Very short videos should skip splitting. Strict tiers can starve the
+normal one if the high tier ever fills the fleet, so watch the oldest pending
+age in each tier. Within a tier, take the task that has been pending longest,
+so no rendition is passed over for ever. Do not raise old normal tasks into
+the high tier: an hours-old 1080p backlog would then delay every new upload.
 
 ### Round 3: 12.5 Tbit/s of delivery, on bad networks
 
@@ -324,9 +363,12 @@ single audio track from round 2, declare it with `EXT-X-MEDIA` and reference
 it from each variant.
 
 **Fix, part two: CDN with immutable URLs** and request collapsing. Segment
-keys contain `video_id/generation/rendition/segment`, so they never change
-and can be cached for a long time. A re-encode writes a new generation. No
-purge is needed for updates (see
+keys contain `video_id/generation/package_attempt/rendition/segment`, where
+`package_attempt` is the packaging task's `chunk_no` and `lease_token`. Two
+attempts never write the same key, so keys never change and can be cached for
+a long time. The playlists sit under the same prefix. The price is that 360p
+and audio segments are stored twice, once by each packaging task. A re-encode
+writes a new generation. No purge is needed for updates (see
 section 04 chapter 6).
 
 At peak, 4.2M viewers fetching a 4-second segment each make about 1M
@@ -400,18 +442,20 @@ SET state = 'leased', lease_token = t.lease_token + 1,
 WHERE (t.video_id, t.generation, t.rendition, t.chunk_no) = (
     SELECT video_id, generation, rendition, chunk_no
     FROM transcode_tasks
-    WHERE (state = 'pending' OR (state = 'leased' AND lease_until < now()))
-      AND attempts < 5
-    ORDER BY priority DESC
+    WHERE state = 'pending'
+    ORDER BY priority DESC, pending_since
     FOR UPDATE SKIP LOCKED
     LIMIT 1
 )
 RETURNING t.*;
 ```
 
-`SKIP LOCKED` lets many workers claim without waiting on each other. The
-worker writes output to a key that includes its `lease_token`, **then**
-records success:
+`SKIP LOCKED` lets many workers claim without waiting on each other, and the
+partial index on pending tasks spares each claim a scan and sort of the whole
+table. That matters: 500,000 videos x 10 chunks x 5 renditions is 25 million
+new rows a day and about 300 claims a second. Move the rows of long-finished
+videos to an archive. The worker writes output to a key that includes its
+`lease_token`, **then** records success:
 
 ```sql
 UPDATE transcode_tasks
@@ -422,28 +466,59 @@ WHERE video_id = $1 AND generation = $2 AND rendition = $3 AND chunk_no = $4
 
 - A stale worker whose lease was taken over updates zero rows. Its output is
   an orphan object and cannot overwrite the winner's file.
-- A crash between upload and update leaves the task `leased`. It expires and
-  runs again. Work can be done twice, and one result is recorded.
+- A crash between upload and update leaves the task `leased`. After it
+  expires, a sweeper returns it to `pending`, keeping `pending_since`, so it
+  runs again soon. Work can be done twice, and one result is recorded.
 - Long tasks extend the lease with a heartbeat conditional on the token.
 - A task that keeps crashing the decoder is a poison message
   (section 02 chapter 4).
-  A sweeper marks tasks `failed` once their fifth lease expires, then fails
-  the video (or drops that rendition) and keeps the input for inspection.
+  When its fifth lease expires, the sweeper marks it `failed` instead and
+  keeps the input for inspection.
+- A failed 240p, 480p, 720p or 1080p chunk drops that rendition: all its
+  tasks become `skipped`, the unblock check below runs again, and the master
+  playlist leaves it out. A failed split, audio, 360p or packaging task fails
+  the video if nothing is published yet. Otherwise the published manifest
+  stays.
 
-The first task is `split`, which inserts the rest once it knows the chunk
-count. The two `package` tasks are chunk 0 (early) and chunk 1 (full).
-Downstream tasks start `blocked`. After finishing, a transaction locks the
-`videos` row, checks whether all inputs of the next stage are `done`, and
-moves that stage to `pending`. The lock matters: without it, the last two
-chunks can each see the other as unfinished and nobody unblocks packaging.
-The update is conditional on `state = 'blocked'`, and a periodic sweeper
-covers a worker that dies between the two transactions.
+The first task is `split`. Once it knows the chunk count, it inserts the rest
+in the same token-conditional transaction that marks it `done`. The two
+`package` tasks are chunk 0 (early) and chunk 1 (full). Downstream tasks
+start `blocked`. After finishing, a transaction locks the `videos` row, checks
+whether every input of the next stage is `done` or `skipped`, and moves that
+stage to `pending`, setting `pending_since`. The lock matters: without it, the
+last two chunks can each see the other as unfinished and nobody unblocks
+packaging. The update is conditional on `state = 'blocked'`, and a periodic
+sweeper covers a worker that dies between the two transactions. Every
+transaction that takes both locks takes the `videos` row first.
 
-Publishing is one last ordering rule: upload all segments, then the media
-playlists, then the master playlist, then set `manifest_key` and `status`
-with a condition on `generation` and `status <> 'removed'`. A CDN can cache
-a 404, so never hand out a URL before the object exists. The early and full
-master playlists use different keys.
+Publishing needs the same fence. A packager uploads all segments, then the
+media playlists, then the master playlist, all under its own attempt prefix.
+A CDN can cache a 404, so never hand out a URL before the object exists. Only
+then does one transaction record success and switch the manifest:
+
+```sql
+BEGIN;
+SELECT 1 FROM videos WHERE video_id = $1 FOR UPDATE;
+
+UPDATE transcode_tasks
+SET state = 'done', output_key = $5
+WHERE video_id = $1 AND generation = $2 AND rendition = 'package'
+  AND chunk_no = $3 AND state = 'leased' AND lease_token = $4;
+-- zero rows: ROLLBACK, this attempt is stale
+
+UPDATE videos
+SET manifest_key = $5, manifest_generation = $2, manifest_rank = $6,
+    status = 'ready'
+WHERE video_id = $1 AND generation = $2
+  AND status IN ('processing', 'ready')
+  AND (manifest_generation, manifest_rank) < ($2, $6);
+COMMIT;
+```
+
+`$6` is 1 for the early package and 2 for the full one, so an early manifest
+never replaces a full one of the same generation. A re-encode of a published
+video creates no early package task, so viewers keep the old full manifest
+until the new full one is ready.
 
 ### View counting that survives restarts
 
@@ -469,8 +544,13 @@ server-side.
   breaks both dedup and the row key. Over-provision partitions up front, or
   cut over to a new topic at a window boundary.
 
-The displayed total is the sum over rows, cached for a few seconds and
-rolled into coarser windows as they age. For unique viewers, Redis
+The displayed total is the sum over both count tables, read in one statement
+and cached for a few seconds. A job moves old rows into `view_counts_hourly`,
+deleting them and adding their sum in one transaction. It must only touch
+windows that no replay can write again: older than the oldest checkpoint you
+would restore, in every partition, so a lagging processor delays the rollup.
+Otherwise a replay reinserts a deleted row and those views count twice. To
+recount from further back, build into fresh tables. For unique viewers, Redis
 HyperLogLog gives an estimate in small fixed memory
 (section 03 chapter 7). It is not
 suitable for payouts.
@@ -498,26 +578,46 @@ sources and top renditions to colder storage.
 ### Cache behavior for private and removed videos
 
 The playback API checks permission and returns a short-lived signed cookie
-or URL. The edge validates it, and the token is kept **out of the cache
-key**, otherwise each viewer gets a private cache entry and the hit ratio
-collapses
+or URL scoped to the video's path prefix. Public videos get one too. The edge
+validates it on every request, including cache hits, and the token is kept
+**out of the cache key**, otherwise each viewer gets a private cache entry and
+the hit ratio collapses
 (section 06 chapter 5). Object storage
 accepts reads only from the CDN.
 
-Removing a video: set `status = 'removed'`, stop issuing tokens, purge the
-CDN path, then delete objects. Purges take time and tokens already issued
-work until they expire, so access ends within a bounded window, not
-instantly. Public videos without tokens depend entirely on the purge. Bytes
-already on a viewer's device cannot be recalled.
+Changing a video from public to private needs no purge: the API stops issuing
+tokens to people without permission, and cached segments are useless without
+one. Access ends when the last token expires, plus the time any cached
+permission data stays stale. Players of long videos renew the token while the
+permission holds. At 4.2M concurrent viewers and a 5-minute lifetime that is
+about 14,000 renewals a second. Token-free public URLs would avoid this, but
+then every switch to private needs an edge deny rule that stays in place.
+
+Removing a video:
+
+1. Set `status = 'removed'`, stop issuing tokens, and mark its unfinished
+   tasks `failed` so that workers cannot record new results.
+2. If waiting for tokens to expire is not acceptable (a legal takedown), add
+   an edge deny rule for the video's prefix.
+3. Delete the objects, **then** purge the shield, then the edge. Purging
+   first would let the next miss fetch the object again and cache it with a
+   long TTL.
+4. Sweep the prefix again later: a stalled worker can still upload an orphan,
+   and a fetch already in flight during the purge can leave a cached copy, so
+   repeat the purge too.
+
+Access ends within a bounded window, not instantly. Bytes already on a
+viewer's device cannot be recalled.
 
 ## Failure modes
 
 | What fails | Effect | Handling |
 |---|---|---|
 | Upload API | New and completing uploads stall, part PUTs with issued URLs continue | Stateless replicas, client retries with backoff and jitter (section 05 chapter 7) |
+| Playback API | No new or renewed tokens, so playback stops as tokens expire | Stateless replicas in several zones, and players renew well before expiry |
 | Metadata database | No uploads, task claims or new playback tokens | Replica with failover, short metadata cache for public playback. An asynchronous replica can lose recent writes on failover, so reconcile against object storage |
-| Outbox relay | Videos sit in `processing` | Alert on oldest unpublished row. It resumes where it left off |
-| Encoder | Task lease expires | Another worker retries |
+| Outbox relay | Videos sit in `processing` | Alert on the age (`created_at`) of the oldest unpublished row. It resumes where it left off |
+| Encoder | Task lease expires | The sweeper returns it to `pending` and another worker retries |
 | Object storage in one region | Cache misses fail, cached content still plays | Cross-region replication for popular content if the availability target needs it |
 | CDN edge or region | Viewers in that area rerouted, more origin misses | Shield and collapsing limit the surge. A second CDN is the answer to a provider-wide outage |
 | Newly popular video | Many simultaneous misses on the same segments | Request collapsing and shield (section 05 chapter 4 on thundering herds) |
@@ -555,6 +655,19 @@ already on a viewer's device cannot be recalled.
   tune bitrate per title, cap default resolution on small screens, raise hit
   ratio, and negotiate or move delivery.
 
+## Common Interview Questions
+
+- Why upload directly to object storage, and how does a client resume after
+  losing 90% of an upload?
+- An encoder stalls, loses its lease and then wakes up. What stops it from
+  overwriting segments or rolling the manifest back?
+- How can a video be watchable in a few minutes when the fleet is smaller
+  than the peak encoding load?
+- What goes into the CDN cache key, and how does a private or removed video
+  stop being served?
+- How does the view count stay correct when the stream processor restarts and
+  replays the log?
+
 ## Common Mistakes
 
 - Sending upload bytes through the application server and having no resume.
@@ -567,14 +680,24 @@ already on a viewer's device cannot be recalled.
 - Promising exact view counts from a pipeline with retries and bounded
   deduplication.
 
+## Red Flags
+
+- Workers overwrite a shared output key, or set the manifest without checking
+  that their lease is still current.
+- Priorities with unbounded aging, so an old backlog delays new uploads.
+- Purging the CDN while the origin still serves the object.
+- Deleting fine-grained view rows that a replay can still write again.
+
 ## Key Takeaways
 
 - Delivery dominates: estimate egress and its cost first, then let it drive
   codec, ladder and caching decisions.
 - Keep video bytes off your application servers in both directions.
 - Make encoding a graph of small retryable tasks with leases, and publish
-  only after every referenced object exists.
+  only after every referenced object exists, in a transaction fenced by the
+  lease token.
 - Immutable, versioned segment URLs turn cache invalidation into a problem
-  you only face for removals.
+  you only face for removals. Edge tokens on every video handle changes of
+  visibility.
 - A view count is a defined, approximate, delayed aggregate. State the
   definition and the authoritative source.
