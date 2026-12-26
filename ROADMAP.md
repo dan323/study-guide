@@ -197,17 +197,19 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 
 ## 10 — Case Studies
 
-- ⬜ Design a microblogging / social feed platform
-- ⬜ Design a mobile messaging platform
-- ⬜ Design a ride-hailing platform
-- ⬜ Design a video-sharing platform
-- ⬜ Design a cloud file storage/sync platform
-- ⬜ Design an Expense Management platform
-- ⬜ Design a Payment Processing system
-- ⬜ Design an Ad Platform
-- ⬜ Design a Notification System
-- ⬜ Design a Metrics Platform
-- ⬜ Design a Feature Flag Platform
+- ✅ `01-social-feed.md` — Design a Social Feed Platform
+- ✅ `02-mobile-messaging.md` — Design a Mobile Messaging Platform
+- ✅ `03-ride-hailing.md` — Design a Ride-Hailing Platform
+- ✅ `04-video-sharing.md` — Design a Video-Sharing Platform
+- ✅ `05-file-sync.md` — Design a Cloud File Storage and Sync Platform
+- ✅ `06-expense-management.md` — Design an Expense Management Platform
+- ✅ `07-payment-processing.md` — Design a Payment Processing System
+- ✅ `08-ad-platform.md` — Design an Ad Platform
+- ✅ `09-notification-system.md` — Design a Notification System
+- ✅ `10-metrics-platform.md` — Design a Metrics Platform
+- ✅ `11-feature-flags.md` — Design a Feature Flag Platform
+
+**Section 10 — Case Studies is complete.**
 
 ## 11 — Staff Interview
 

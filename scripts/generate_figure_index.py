@@ -44,6 +44,7 @@ SECTION_TITLES = {
     "07-kubernetes": "07 - Kubernetes",
     "08-observability": "08 - Observability",
     "09-security": "09 - Security",
+    "10-case-studies": "10 - Case Studies",
     "11-staff-interview": "11 - Staff Interview",
 }
 
@@ -225,6 +226,8 @@ def lang_display(lang):
         "json": "JSON",
         "promql": "PromQL",
         "yaml": "YAML",
+        "sql": "SQL",
+        "lua": "Lua",
         "pseudocode": "Pseudocode",
         "typescript": "TypeScript",
         "javascript": "JavaScript",
@@ -253,6 +256,11 @@ def main():
         for fig in figures:
             href = f"{link_target}#{fig['anchor']}"
             entry_line = f"[{fig['text']}]({href}) — *{title}*"
+
+            # Case studies show working schemas and payloads inline without
+            # captions; only captioned examples belong in the index.
+            if rel_path.startswith("10-case-studies") and fig["text"].startswith("(unlabeled"):
+                continue
 
             if fig["kind"] == "code":
                 total_code += 1

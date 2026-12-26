@@ -31,6 +31,7 @@ CONTENT_PATHS=(
   07-kubernetes
   08-observability
   09-security
+  10-case-studies
   11-staff-interview
   12-figure-index
 )

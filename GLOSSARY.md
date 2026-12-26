@@ -608,3 +608,19 @@ be sparse until more of `01-distributed-systems/` exists.
   `11-staff-interview/05-migrations-legacy-systems.md`.
 - **Conway's law** — system designs mirror the communication structure of their builders. See
   `11-staff-interview/07-organizational-design-technical-vision.md`.
+- **Fan-out on write vs. on read** — building each reader's feed when a post is made, or assembling it when the feed is read. See
+  `10-case-studies/01-social-feed.md`.
+- **Geospatial cell index** — mapping coordinates to discrete cells so that nearby items can be found by key lookup. See
+  `10-case-studies/03-ride-hailing.md`.
+- **Adaptive bitrate streaming** — serving media as short segments in several qualities so the player can switch with network conditions. See
+  `10-case-studies/04-video-sharing.md`.
+- **Double-entry ledger** — recording every money movement as balancing debit and credit entries. See
+  `10-case-studies/07-payment-processing.md`.
+- **Reconciliation** — comparing internal records with an external source of truth and resolving the differences. See
+  `10-case-studies/07-payment-processing.md`.
+- **Budget pacing** — spreading an advertising budget over its period instead of spending it as fast as traffic allows. See
+  `10-case-studies/08-ad-platform.md`.
+- **Downsampling** — replacing old high-resolution samples with coarser aggregates to save storage and speed up long queries. See
+  `10-case-studies/10-metrics-platform.md`.
+- **Local flag evaluation** — evaluating feature flags inside the application from a cached copy of the rules. See
+  `10-case-studies/11-feature-flags.md`.
