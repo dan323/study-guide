@@ -34,7 +34,7 @@ flowchart TD
 | Engineering statement | Stakeholder statement |
 |---|---|
 | "Single point of failure" | "One server failing stops all orders" |
-| "Eventual consistency" | "A change may take a few seconds to appear" |
+| "Eventual consistency" | "A change usually appears within seconds, but can take much longer when something is failing" |
 | "Tech debt in billing" | "Each pricing change takes three weeks, not three days" |
 
 State uncertainty honestly: give ranges, name the assumption that matters

@@ -33,7 +33,7 @@ sequenceDiagram
     participant C as Client
     participant A as Authorization server
     participant R as Resource server
-    C->>U: redirect with hash(verifier), state, scopes
+    C->>U: redirect with hash(verifier), state, nonce, scope=openid and API scopes
     U->>A: log in and consent
     A->>U: redirect back with code
     U->>C: code and state
