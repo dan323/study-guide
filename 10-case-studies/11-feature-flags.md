@@ -89,8 +89,8 @@ Management API (used by the UI and automation):
 |---|---|
 | `GET /envs/{env}/flags/{key}` | Current definition and its `revision` |
 | `POST /envs/{env}/flags` | Create a flag. Returns 409 if the key exists, archived or not |
-| `PUT /envs/{env}/flags/{key}` | Replace it. Requires `If-Match: <revision>`, returns 412 if it moved |
-| `POST /envs/{env}/flags/{key}/kill` | Set `enabled` to false, with no revision check. Still increments `revision` |
+| `PUT /envs/{env}/flags/{key}` | Replace it. Requires `If-Match: <revision>`, returns 412 if it moved and 409 if archived |
+| `POST /envs/{env}/flags/{key}/kill` | Set `enabled` to false, with no revision check. Still increments `revision`. Returns 409 if archived |
 | `GET /envs/{env}/flags/{key}/history` | Audit entries |
 
 The revision check is optimistic locking (section 03 chapter 3): two people
@@ -116,6 +116,8 @@ A flag in the snapshot:
 {
   "key": "new-checkout",
   "type": "release",
+  "ownerTeam": "checkout",
+  "expiresAt": "2027-03-31",
   "enabled": true,
   "salt": "9f2c41d8",
   "offVariation": "off",
@@ -162,10 +164,9 @@ CREATE TABLE flag (
   key        text    NOT NULL,
   definition jsonb   NOT NULL,
   revision   bigint  NOT NULL DEFAULT 1,
-  owner_team text    NOT NULL,
-  expires_at timestamptz,
   archived   boolean NOT NULL DEFAULT false,
-  PRIMARY KEY (env_id, key)
+  PRIMARY KEY (env_id, key),
+  CHECK (definition ->> 'ownerTeam' IS NOT NULL)
 );
 
 CREATE TABLE flag_change (
@@ -184,8 +185,10 @@ CREATE TABLE flag_change (
 ```
 
 `definition`, `before_def` and `after_def` hold the flag JSON shown above.
-`before_def` is null for a new flag. Archiving sets `"archived": true` in the
-definition, so it travels as an ordinary change.
+`before_def` is null for a new flag. The owner and expiry date are part of the
+definition, so `POST` and `PUT` set them and the history records every change
+to them. Archiving sets `"archived": true` in the definition, so it travels as
+an ordinary change. It is final: there is no un-archive.
 
 ## Baseline design
 
@@ -268,8 +271,10 @@ take down the control plane.
 **Cost:** catching up takes one request per missed version. The pointer TTL
 adds to propagation delay for instances that are only polling (a stream
 notice already names the version). CDN objects need authentication at the
-edge, since a ruleset is sensitive: the edge checks the SDK key and maps the
-`/sdk/...` path to that environment's object.
+edge, since a ruleset is sensitive: the edge checks the SDK key on every
+request, cache hits included, and rewrites the `/sdk/...` path to that
+environment's object before the cache lookup. The environment is therefore
+part of the cache key, so `1-42` in staging is never served to production.
 
 ### Round 4: a segment with a million users
 
@@ -311,36 +316,38 @@ The write transaction, at PostgreSQL's default `READ COMMITTED` level:
    UPDATE flag
    SET definition = $4, revision = revision + 1,
        archived = COALESCE(($4::jsonb ->> 'archived')::boolean, false)
-   WHERE env_id = $1 AND key = $2 AND revision = $3;
+   WHERE env_id = $1 AND key = $2 AND revision = $3 AND NOT archived;
    ```
 
-   Zero rows means a conflict: roll back. Create runs an `INSERT` here instead,
-   and the primary key rejects an existing key. `/kill` sets `enabled` to false
-   in the stored definition and increments `revision`, without the
-   `revision = $3` condition.
+   Zero rows means the revision moved (412) or the flag is archived (409): roll
+   back. Create runs an `INSERT` here instead, and the primary key rejects an
+   existing key. `/kill` sets `enabled` to false in the stored definition and
+   increments `revision`, without the `revision = $3` condition but still with
+   `NOT archived`.
 3. Insert the `flag_change` row with that version.
 4. Commit.
 
 The publisher compares the pair `(epoch, version)` with
-`(published_epoch, published_version)` and acts when the first is greater. It
-reads the environment row, all its flags and the unpublished `flag_change`
-rows in one `REPEATABLE READ` transaction (section 03 chapter 2), so they
-match one version. Then:
+`(published_epoch, published_version)` and acts when the first is greater:
 
-1. Upload one delta for each unpublished version of this epoch, and the
+1. Read the `current` pointer and its `ETag` from storage, not through the CDN.
+2. After that, read the environment row, all its flags and the unpublished
+   `flag_change` rows in one `REPEATABLE READ` transaction (section 03 chapter
+   2), so they match one version. If the pointer is ahead of this pair, the
+   database has gone backwards: stop and alert, without uploading anything.
+3. Upload one delta for each unpublished version of this epoch, and the
    snapshot. Re-uploading the same version is harmless.
-2. Read the `current` pointer and its `ETag` from storage, not through the CDN.
-   Only if the new pair is greater than the one it holds, replace it on
-   condition that the `ETag` is unchanged (for the first publish, that no
-   pointer exists). If the condition fails, read again.
-3. **Only then** record the pair, never moving it backwards:
+4. Only if the new pair is greater than the one the pointer holds, replace the
+   pointer on condition that the `ETag` is unchanged (for the first publish,
+   that no pointer exists). If the condition fails, start again at step 1.
+5. **Only then** record the pair, never moving it backwards:
 
    ```sql
    UPDATE environment SET published_epoch = $2, published_version = $3
    WHERE id = $1 AND (published_epoch, published_version) < ($2, $3);
    ```
 
-The comparison in step 2 matters when two publishers overlap, after a failover
+The comparison in step 4 matters when two publishers overlap, after a failover
 or a long pause. "Unchanged since I read it" alone would let one holding
 version 42 overwrite a pointer that already says 43, which could undo a kill
 switch. A crash at any step leaves the recorded pair behind, so the work is
@@ -359,6 +366,7 @@ sequenceDiagram
     participant R as Relay
     participant S as SDK at version 41
     A->>D: commit change as version 42
+    P->>C: read current pointer
     P->>D: read consistent snapshot
     P->>C: upload delta 42 and snapshot 42
     P->>C: move pointer forward to 42
@@ -380,14 +388,30 @@ The SDK applies delta `n` only to a ruleset at version `n - 1` of the same
 epoch, builds a new immutable ruleset and swaps one reference. It accepts a
 ruleset only if its `(epoch, version)` is greater than the one it holds.
 
-After restoring the database from a backup, an operator sets `epoch` higher
-than the one in the `current` pointer before reopening writes. The backup may
-predate an earlier increase, so adding one to the restored value is not
-enough. The new pair is greater than the published one, so the publisher
-uploads a snapshot and moves the pointer without waiting for a flag change.
+Restoring the database from a backup needs care, because the restored flags
+predate every later kill and archive. An operator works in this order:
+
+1. Keep writes closed and stop the publisher.
+2. Set `epoch` higher than the one in the `current` pointer. The backup may
+   predate an earlier increase, so adding one to the restored value is not
+   enough.
+3. Compare the restored flags with the snapshot that the pointer names and with
+   the shipped audit copy (see below). Through the normal write transaction,
+   re-apply at least every kill, rollout reduction and archive made after the
+   backup. A flag created and archived since then is created again as archived,
+   so its key stays taken.
+4. Start the publisher, then reopen writes.
+
+The new pair is greater than the published one, so the publisher uploads a
+snapshot and moves the pointer even if nothing needed re-applying. A change
+that was neither published nor copied before the loss appears in neither
+source, so check incident records and ask flag owners too.
+
 Without the increase, publishers and SDKs would reject the restored, lower
 version numbers. A pointer ahead of the database is the sign of a forgotten
-increase: alert on it.
+increase: alert on it. The publisher's check in step 2 of its loop only works
+while the database is still behind the pointer, so it does not replace this
+procedure.
 
 What this guarantees, precisely:
 
@@ -446,7 +470,9 @@ flowchart TD
     On -->|"no"| Off["Serve offVariation"]
     On -->|"yes"| Rule{"First matching rule?"}
     Rule -->|"found"| Serve["Serve that rule's variation"]
-    Rule -->|"none"| Hash["Bucket the unit ID<br/>and pick the range"]
+    Rule -->|"none"| Unit{"Context has the<br/>bucketBy attribute?"}
+    Unit -->|"no"| Off
+    Unit -->|"yes"| Hash["Bucket the unit ID<br/>and pick the range"]
 ```
 
 A ramp is a process, not only arithmetic. Hold at 1%, 5% and 25%, compare
@@ -516,7 +542,7 @@ record.
 
 Stale flag signals:
 
-- A release flag past `expires_at`.
+- A release flag past `expiresAt`.
 - Serving one variation to everyone, unchanged for 30 days.
 - No evaluations for 30 days. A quarterly job can look like this.
 - No reference found in code by a repository scan. Dynamically built keys can
@@ -553,8 +579,8 @@ archived key: old code would obey the new flag.
   lease), which trades availability for safety.
 - **"Multiple regions."** One writable control plane, snapshots replicated to
   storage and relays in each region. Reads survive the loss of the home
-  region. Writes wait for failover, which needs an epoch increase if
-  committed versions may have been lost.
+  region. Writes wait for failover, which needs the restore steps from the
+  first deep dive if committed versions may have been lost.
 - **"Add A/B testing."** Log exposure when a user actually reaches the
   variant, deduplicate downstream, and check that observed group sizes match
   the intended split. This is a data pipeline project.
@@ -586,6 +612,8 @@ archived key: old code would obey the new flag.
 - Saying changes are "instant" or "consistent everywhere".
 - Archiving a flag before the code that reads it is gone.
 - Letting a publisher or a restore move versions backwards, or publish nothing.
+- Publishing a restored database before re-applying the kills made since the
+  backup.
 
 ## Red Flags
 
