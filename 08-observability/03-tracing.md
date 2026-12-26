@@ -87,13 +87,15 @@ Recording every span of every request is rarely affordable.
 - **Head sampling** decides at the start, often a fixed percentage, and
   propagates the decision. Cheap and simple, but it discards most errors
   and slow requests, which are the interesting ones.
-- **Tail sampling** buffers all spans of a trace and decides after it
-  completes, keeping errors, slow traces, and a sample of the rest. It
-  needs memory, a waiting window, and every span of a trace routed to the
+- **Tail sampling** buffers spans and decides after a wait window that starts
+  with the first span seen (`decision_wait` in the Collector), aiming to
+  keep errors, slow traces, and a sample of the rest. It cannot know a
+  trace has finished, so an error arriving after the decision can be lost.
+  It needs memory, a well-chosen window, and every span of a trace routed to the
   same collector.
 
 <a id="fig-head-vs-tail-sampling"></a>
-**Figure 8.3.3: head sampling decides before the outcome is known; tail sampling decides after**
+**Figure 8.3.3: head sampling decides before the outcome is known; tail sampling decides after a wait window**
 
 ```mermaid
 flowchart TD
@@ -101,7 +103,7 @@ flowchart TD
         S1["Request starts"] --> D1{"Keep 1%?"} --> R1["Decision propagated downstream"]
     end
     subgraph Tail
-        S2["All spans collected"] --> B["Buffer by trace ID"] --> D2{"Error or slow?"}
+        S2["Spans arriving within the window"] --> B["Buffer by trace ID"] --> D2{"Error or slow?"}
         D2 -->|"yes"| Keep["Keep"]
         D2 -->|"no"| Sample["Keep a small sample"]
     end

@@ -80,11 +80,17 @@ flowchart LR
 
 A Pod can finish its work and die before its success is recorded; a node
 can be partitioned while its Pod keeps running and a replacement starts
-elsewhere. A Job therefore guarantees at-least-once execution at best,
-and the work must be **idempotent** — section 02 chapter 3's argument,
+elsewhere. The opposite also happens: a deadline can expire before the container
+starts, or a CronJob can miss a tick. A Job can therefore run your work
+more than once, or not at all, and the work must be **idempotent** — section 02 chapter 3's argument,
 unchanged. In practice that means upserts instead of inserts,
-checkpointing progress so a retry resumes, and recording a run ID under a
-uniqueness constraint before performing an external side effect.
+checkpointing progress so a retry resumes, and, for external side effects, recording the intent as *pending* under a
+unique run ID, sending it with that ID as the idempotency key where the
+remote service supports one, and marking it done afterwards (the outbox
+pattern, section 02 chapter 5). Merely recording the ID first is not
+enough: a crash before the call would make every retry skip it. Without
+remote idempotency, a pending record has to be reconciled, not blindly
+resent.
 
 ### CronJob: a Job factory
 
@@ -113,11 +119,11 @@ flowchart TD
 ```
 
 The Kubernetes documentation is explicit that scheduling is approximate:
-occasionally two Jobs may be created for one tick, or none. And if the
-controller finds more than 100 missed schedules since it last acted, it
-stops scheduling that CronJob and logs an error; setting
-`startingDeadlineSeconds` narrows the window over which misses are
-counted.
+occasionally two Jobs may be created for one tick, or none. If the controller finds more than 100 missed schedules since it last
+acted, it records a warning; behavior here has differed between versions
+and documentation, so don't read the warning as proof either way, and check
+that new Jobs appear. Setting `startingDeadlineSeconds` narrows the window
+over which misses are counted.
 
 The most damaging CronJob failure is silent: it stops running and nothing
 alerts, because no process is failing. Alert on **time since last
@@ -126,8 +132,10 @@ success** (the dead man's switch pattern), not only on failed Jobs.
 ### Migrations as Jobs
 
 Running schema migrations in an application's init container means every
-replica races to migrate on every start. A dedicated Job run by the
-delivery pipeline before the rollout runs it once and fails visibly. It
+replica races to migrate on every start. A dedicated Job run by the delivery pipeline before the rollout avoids that
+race and fails visibly. It can still run the migration again after a
+partial failure, so the migration tool must record completed steps and
+handle half-applied ones safely. It
 does not remove the need for backward-compatible, expand-then-contract
 schema changes, since old and new Pods coexist during a rolling update
 (section 05 chapter 9).
@@ -192,8 +200,8 @@ a scheduled Lambda (section 06 chapter 3).
 
 - A Job's desired state is completion, bounded by `backoffLimit` and
   `activeDeadlineSeconds`.
-- Jobs and CronJobs are at-least-once at best; idempotency is the
-  application's responsibility.
+- Jobs and CronJobs can run work twice or not at all; idempotency and
+  detecting missed runs are the application's responsibility.
 - `concurrencyPolicy` is a decision about overlapping runs that should be
   made deliberately.
 - Monitor scheduled work by when it last succeeded.

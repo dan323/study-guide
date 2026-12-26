@@ -82,14 +82,15 @@ no consequence when missed is a dashboard.
 
 ### Dependencies
 
-Serial dependencies multiply: three at 99.9% give about 99.7%, so a
+Serial dependencies multiply: three at 99.9%, failing independently, give
+about 99.7% (if they always failed together it would stay 99.9%), so a
 service cannot honestly promise 99.95% on top of them. Redundancy,
 caching, and graceful degradation (section 05 chapter 7) are how a
 service can exceed a dependency's availability. Section 01 chapter 10
 works through the arithmetic.
 
 <a id="fig-serial-availability"></a>
-**Figure 8.6.3: availability of a serial chain is the product of its parts**
+**Figure 8.6.3: availability of a serial chain with independent failures is the product of its parts**
 
 ```mermaid
 flowchart LR
@@ -155,5 +156,6 @@ on every internal microservice produce paperwork nobody acts on.
 
 - SLIs measure experience, SLOs set targets, SLAs carry consequences.
 - The error budget turns reliability into a shared tradeoff.
-- A chain of dependencies is less available than any one of them.
+- A chain of independently failing dependencies is less available than any
+  one of them.
 - An objective matters only if someone acts on it.

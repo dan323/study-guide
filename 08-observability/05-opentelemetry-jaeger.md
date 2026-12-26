@@ -67,8 +67,11 @@ A Collector pipeline is receivers, then processors, then exporters.
 receivers:
   otlp:
     protocols:
-      grpc:
+            grpc:
+        endpoint: ${env:MY_POD_IP}:4317
       http:
+        endpoint: ${env:MY_POD_IP}:4318
+
 processors:
   memory_limiter:
     check_interval: 1s
@@ -86,6 +89,11 @@ service:
       processors: [memory_limiter, batch]
       exporters: [otlp]
 ```
+
+Recent Collector versions listen only on `localhost` by default, so the
+receivers name the Pod's IP, supplied here as `MY_POD_IP` through the
+Kubernetes downward API. Restrict who can reach those ports with a
+NetworkPolicy, and use TLS across trust boundaries.
 
 It is deployed as a per-node **agent** (DaemonSet), a shared **gateway**,
 or both.

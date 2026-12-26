@@ -48,7 +48,11 @@ A StatefulSet fixes each of those explicitly:
   gives each Pod its own DNS record, such as
   `db-1.db.prod.svc.cluster.local`. There is no virtual IP load-balancing
   across them, because choosing *which* replica to talk to is the point.
-  The IP behind the name still changes; the name doesn't.
+  The IP behind the name still changes; the name doesn't. By default the
+  record is published only once the Pod is Ready. Peers that must find
+  each other *before* they can become Ready need
+  `publishNotReadyAddresses: true` on this headless Service; route client
+  traffic through a separate, ordinary Service that lists only ready Pods.
 - **Stable storage.** `volumeClaimTemplates` creates a separate
   PersistentVolumeClaim per ordinal (chapter 5 covers claims in detail).
   The replacement `db-1` reattaches `db-1`'s claim, not a fresh disk.
@@ -111,6 +115,14 @@ reconciliation loop from chapter 1 against a custom resource such as
 port is open" makes ordered rollout nearly worthless; it has to reflect
 "rejoined and caught up."
 
+Bootstrap is the exception to watch. On an empty cluster, such a probe may
+need a quorum that includes `db-1` and `db-2`, but the default
+`OrderedReady` policy will not create `db-1` until `db-0` is Ready, so the
+rollout never starts. Such systems need `podManagementPolicy: Parallel`
+(which can only be chosen when the StatefulSet is created) together with
+peer discovery that works before readiness, or a probe that tells
+bootstrapping apart from rejoining.
+
 ### The unreachable-node trap
 
 If the node hosting `db-1` stops responding, a Deployment's Pods are
@@ -126,8 +138,11 @@ failure the guarantee exists to prevent.
 
 ### DaemonSet: one Pod per node
 
-A DaemonSet ensures that every node matching its selector runs exactly
-one copy of a Pod. A node joining the cluster gets one; a node removed
+A DaemonSet's desired state is one copy of a Pod on every node matching its
+selector. That is the steady state, not an absolute guarantee: a rolling
+update with a non-zero `maxSurge` briefly runs the old and new Pods side by
+side, so an agent that assumes it owns the node exclusively should keep
+`maxSurge` at 0. A node joining the cluster gets one; a node removed
 takes its Pod with it. Typical members are log shippers, node metrics
 exporters, CNI agents (chapter 7), and storage drivers.
 
