@@ -89,6 +89,7 @@ Peak arrival (3x)    = about 104,000 cores' worth of work per second
 ```text
 POST /uploads                        header Idempotency-Key
      {"filename": "a.mp4", "size_bytes": 600000000, "visibility": "private"}
+     rejected if size_bytes is above 50 GB
      -> {"upload_id", "video_id", "part_size"}
 POST /uploads/{upload_id}/part-urls  {"part_numbers": [1, 2, 3]}
      -> presigned PUT URLs
@@ -115,8 +116,12 @@ CREATE TABLE videos (
     manifest_key text,
     manifest_generation int NOT NULL DEFAULT 0,  -- what manifest_key points at
     manifest_rank       int NOT NULL DEFAULT 0,  -- 0 none, 1 early, 2 full
+    removed_at     timestamptz,
+    takedown       boolean NOT NULL DEFAULT false,  -- needs an edge deny rule
+    cleanup_due_at timestamptz,  -- removal work still owed from this time
     created_at   timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX ON videos (cleanup_due_at) WHERE cleanup_due_at IS NOT NULL;
 
 CREATE TABLE uploads (
     upload_id         uuid PRIMARY KEY,
@@ -125,7 +130,8 @@ CREATE TABLE uploads (
     idempotency_key   text NOT NULL,
     request_hash      text NOT NULL,
     object_key        text NOT NULL,
-    size_bytes        bigint NOT NULL, -- declared by the client
+    size_bytes        bigint NOT NULL  -- declared by the client
+                      CHECK (size_bytes BETWEEN 1 AND 50000000000),
     storage_upload_id text,
     part_size         bigint NOT NULL,
     parts             jsonb,           -- the client's part numbers and ETags
@@ -145,7 +151,7 @@ CREATE TABLE transcode_tasks (
                 ('blocked', 'pending', 'leased', 'done', 'failed', 'skipped')),
     priority    int NOT NULL,   -- 100 high tier, 10 normal tier
     pending_since timestamptz,  -- set when the task becomes pending
-    lease_token bigint NOT NULL DEFAULT 0,
+    lease_token uuid,          -- new random value on every claim
     lease_until timestamptz,
     attempts    int NOT NULL DEFAULT 0,
     output_key  text,
@@ -223,6 +229,15 @@ keeps its own list of part numbers and ETags, because S3 says not to build
 the completion request from a part listing. A part whose ETag the client has
 lost is uploaded again.
 
+The size limit has to hold before the bytes arrive, because stored parts are
+billed. `POST /uploads` rejects a `size_bytes` above 50 GB. `part-urls` signs
+URLs only while the upload is `open`, only for part numbers 1 to
+ceil(`size_bytes` / `part_size`), and with each part's exact `Content-Length`
+in the signature (`part_size`, or the remainder for the last), so storage
+rejects a body of any other length. Uploading a part number again replaces
+that part. This bounds one upload. A per-owner quota has to bound how many
+uploads one account opens.
+
 <a id="fig-cs-video-resumable-upload"></a>
 **Figure 10.4.2: resumable multipart upload with a recoverable completion state**
 
@@ -287,8 +302,10 @@ generation in full, and otherwise inserts tasks under their primary key with
 parts that are billed until removed. Add a lifecycle rule that aborts
 incomplete multipart uploads after a few days, and tell a client resuming
 later than that to start again. Uploaded files are untrusted: after
-completion, check the object's size against `uploads.size_bytes` and check
-its type, fail the video on a mismatch, and run decoders in a sandbox.
+completion, check the object's size against `uploads.size_bytes` again as a
+backstop and check its type, fail the video on a mismatch (cancelling any
+tasks it already has, as described in the deep dive), and run decoders in a
+sandbox.
 
 ### Round 2: encoding falls behind
 
@@ -448,7 +465,7 @@ Workers crash, stall and come back. A worker claims a task with a lease:
 
 ```sql
 UPDATE transcode_tasks t
-SET state = 'leased', lease_token = t.lease_token + 1,
+SET state = 'leased', lease_token = gen_random_uuid(),
     lease_until = now() + interval '5 minutes', attempts = t.attempts + 1
 WHERE (t.video_id, t.generation, t.rendition, t.chunk_no) = (
     SELECT video_id, generation, rendition, chunk_no
@@ -477,10 +494,16 @@ WHERE video_id = $1 AND generation = $2 AND rendition = $3 AND chunk_no = $4
 
 - A stale worker whose lease was taken over updates zero rows. Its output is
   an orphan object and cannot overwrite the winner's file.
+- The token is random rather than a counter. A failover to an asynchronous
+  replica can lose a claim, and a counter would then issue the same value
+  again, giving two workers the same output key and letting the stale one pass
+  the check.
 - A crash between upload and update leaves the task `leased`. After it
-  expires, a sweeper returns it to `pending`, keeping `pending_since`, so it
-  runs again soon. Work can be done twice, and one result is recorded.
-- Long tasks extend the lease with a heartbeat conditional on the token.
+  expires, a sweeper returns it to `pending` (only if it is still `leased`),
+  keeping `pending_since`, so it runs again soon. Work can be done twice, and
+  one result is recorded.
+- Long tasks extend the lease with a heartbeat conditional on
+  `state = 'leased'` and the token.
 - A task that keeps crashing the decoder is a poison message
   (section 02 chapter 4).
   When its fifth lease expires, the sweeper marks it `failed` instead and
@@ -489,7 +512,11 @@ WHERE video_id = $1 AND generation = $2 AND rendition = $3 AND chunk_no = $4
   tasks become `skipped`, the unblock check below runs again, and the master
   playlist leaves it out. A failed split, audio, 360p or packaging task fails
   the video if nothing is published yet. Otherwise the published manifest
-  stays.
+  stays. Either way that generation can no longer finish, so the transaction
+  that records the failure locks the `videos` row first and also marks the
+  generation's `blocked`, `pending` and `leased` tasks `failed`. No more of
+  them are claimed. A worker already running one stops when its heartbeat
+  updates zero rows, and its result is rejected.
 
 The first task is `split`. Once it knows the chunk count, it inserts the rest
 in the same token-conditional transaction that marks it `done`. Every
@@ -612,23 +639,59 @@ permission holds. At 4.2M concurrent viewers and a 5-minute lifetime that is
 about 14,000 renewals a second. Token-free public URLs would avoid this, but
 then every switch to private needs an edge deny rule that stays in place.
 
-Removing a video:
+Removing a video takes several calls to storage and the CDN, and a crash
+between them must not leave the video stored or cached. So the removal records
+that the work is owed, in the same transaction:
 
-1. In one transaction that first locks the `videos` row (`FOR UPDATE`), set
-   `status = 'removed'`, mark unfinished tasks `failed` so that workers cannot
-   record new results, and move an unfinished upload to `aborted` so that
-   `complete` is rejected. Then stop issuing tokens and abort the multipart
-   upload in storage.
-2. If waiting for tokens to expire is not acceptable (a legal takedown), add
-   an edge deny rule for the video's prefix.
+```sql
+BEGIN;
+SELECT 1 FROM videos WHERE video_id = $1 FOR UPDATE;
+
+UPDATE videos
+SET status = 'removed', removed_at = COALESCE(removed_at, now()),
+    takedown = takedown OR $2, cleanup_due_at = now()
+WHERE video_id = $1;
+
+UPDATE transcode_tasks SET state = 'failed'
+WHERE video_id = $1 AND state IN ('blocked', 'pending', 'leased');
+
+UPDATE uploads SET state = 'aborted', updated_at = now()
+WHERE video_id = $1 AND state IN ('initiating', 'open', 'completing');
+COMMIT;
+```
+
+Workers can no longer record results, `complete` is rejected, and the API
+stops issuing tokens. A removal worker polls every few seconds for rows
+whose `cleanup_due_at` has passed and runs these steps:
+
+1. Abort the multipart upload in storage, if one was saved and still exists.
+2. If waiting for tokens to expire is not acceptable (`takedown`, a legal
+   request), add an edge deny rule for the video's prefix.
 3. Delete the objects, including the source, **then** purge the shield, then
-   the edge. Purging
-   first would let the next miss fetch the object again and cache it with a
-   long TTL.
-4. Later, repeat the upload abort and sweep the source key and the prefix
-   again: a stalled worker can still upload an orphan, and a completion call
-   already in flight can still create the source. A fetch in flight during the
-   purge can leave a cached copy, so repeat the purge too.
+   the edge. Purging first would let the next miss fetch the object again and
+   cache it with a long TTL.
+
+Every step is safe to repeat. A pass counts only if every call succeeded.
+Otherwise the row stays due and is retried, so alert on rows that stay overdue.
+One pass is not enough: a stalled worker can still upload an orphan, a
+completion call already in flight can still create the source, and a fetch in
+flight during a purge can leave a cached copy. So a pass that starts less than
+a day after `removed_at` schedules another for that time, and a later pass
+clears `cleanup_due_at`:
+
+```sql
+-- $2: the takedown value this pass read; $3: it started a day or more
+-- after removed_at
+UPDATE videos
+SET cleanup_due_at = CASE WHEN $3 THEN NULL
+                          ELSE removed_at + interval '1 day' END
+WHERE video_id = $1 AND takedown = $2;
+```
+
+The `takedown` condition keeps a pass from cancelling a takedown that arrived
+while it ran. An orphan written after the last pass stays in storage,
+unreachable without a token. Finding such objects takes a periodic audit of
+keys against removed videos.
 
 Access ends within a bounded window, not instantly. Bytes already on a
 viewer's device cannot be recalled.
@@ -637,7 +700,9 @@ Object storage records neither visibility nor removal, so a failover must
 not lose those writes. Commit removals and visibility changes to a
 synchronous standby (in PostgreSQL, `synchronous_commit` can be set per
 transaction), report success only after it confirms, and fail over only to
-that standby. The cost is that these requests stall while it is unavailable.
+that standby. The removal transaction carries the cleanup state, so it
+survives the failover too. The cost is that these requests stall while the
+standby is unavailable.
 
 ## Failure modes
 
@@ -666,7 +731,7 @@ that standby. The cost is that these requests stall while it is unavailable.
 | A synchronous counter increment per view | Hot-row contention, duplicates on retry | Low traffic, approximate counts acceptable |
 | Peer-to-peer delivery | Unpredictable quality, mobile upload and privacy costs | Very large simultaneous audiences on good networks |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **Live streaming.** Segments are produced as the stream arrives, playlists
   change constantly and need very short TTLs, and encoding must keep up with
