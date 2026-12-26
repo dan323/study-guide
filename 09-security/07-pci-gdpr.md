@@ -53,7 +53,7 @@ address or internal user ID can qualify. Engineering consequences:
 | Lawful basis, purpose limitation | Record why data is held and used |
 | Data minimization | Do not collect it "just in case" |
 | Access and portability | Find and export one person's data |
-| Erasure | Delete across stores, within about a month |
+| Erasure | Delete across stores without undue delay; answer the request within a month (extendable by two) |
 | Storage limitation | Automatic retention expiry |
 | Breach notification | Detect and assess quickly (see below) |
 

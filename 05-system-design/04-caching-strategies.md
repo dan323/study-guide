@@ -90,7 +90,9 @@ datastore are updated synchronously, though not atomically, so when both
 steps succeed the cache is not stale relative to an acknowledged write. A
 failure or timeout between the two, concurrent writers, or a write that
 bypasses the cache can still make them diverge; on a failed or ambiguous
-write, invalidate the key.
+write, invalidate the key. A timed-out write can still commit after a reader
+has refilled the old value, so also invalidate once the outcome is known
+(for example from change data capture) and keep a TTL.
 
 <a id="fig-write-through-sequence"></a>
 **Figure 5.4.2: write-through sequence with synchronous cache-and-DB update**

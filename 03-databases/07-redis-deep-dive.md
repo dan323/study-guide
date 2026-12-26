@@ -184,14 +184,15 @@ still holds a lock after its lease has actually expired. That pause problem
 is not specific to Redis or to failover: *any* lock that expires, including
 one issued by a consensus-backed service, can be held by two clients. The
 protection is a **fencing token** (a number that increases with each grant,
-which the protected resource checks so it can reject stale holders) or
-idempotency enforced by the resource itself. The Staff-level
-takeaway isn't "Redlock is right" or "Redlock is wrong" — it's knowing
-that this is a genuinely debated, non-trivial correctness question, and
-that using Redis as a distributed lock for anything where a false
-positive (two clients believing they hold the same lock) would cause real
-harm deserves explicit scrutiny rather than casual adoption of the first
-`SET NX` snippet found online.
+which the protected resource checks so it can reject stale holders) or,
+where repeating or reordering the operations is harmless, idempotency
+enforced by the resource itself (it does not stop a stale holder's different
+write). The Staff-level takeaway isn't "Redlock is right" or "Redlock is
+wrong" — it's knowing that this is a genuinely debated, non-trivial
+correctness question, and that using Redis as a distributed lock for
+anything where a false positive (two clients believing they hold the same
+lock) would cause real harm deserves explicit scrutiny rather than casual
+adoption of the first `SET NX` snippet found online.
 
 ## Tradeoffs
 
@@ -213,9 +214,10 @@ residual loss window. It's also not the right default choice for a
 distributed lock protecting something where a false-positive double-lock
 would cause serious harm (a financial settlement process, for instance) —
 that calls for a purpose-built consensus-backed coordination service
-(section 01 chapter 6) rather than a `SET NX` snippet, combined with
-fencing tokens or idempotency checked by the protected resource, because a
-lease from any service can outlive a paused holder's belief in it.
+(section 01 chapter 6) rather than a `SET NX` snippet, combined with fencing
+tokens (or idempotency, if that alone makes the operations safe) checked by
+the protected resource, because a lease from any service can outlive a
+paused holder's belief in it.
 
 ## Common Interview Questions
 
@@ -294,5 +296,5 @@ lease from any service can outlive a paused holder's belief in it.
   mutual exclusion, but its stronger forms (Redlock) have real, actively
   debated correctness concerns under clock drift and process pauses —
   worth explicit scrutiny before relying on it for anything high-stakes,
-  where the protected resource should also enforce fencing tokens or
-  idempotency.
+  where the protected resource should also enforce fencing tokens, or
+  idempotency if that alone is enough.

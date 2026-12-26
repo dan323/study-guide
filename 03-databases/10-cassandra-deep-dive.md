@@ -106,10 +106,12 @@ made concrete here:
 - **Hinted handoff**: if a replica that should have received a write is
   temporarily unreachable, the coordinator node handling the write stores
   a "hint" (essentially, "here's a write node X missed, deliver it once
-  X is back") and replays it if the target node returns within the hint
-  window (3 hours by default; after that only repair catches it up) — a
-  direct, practical mechanism for catching up a temporarily-partitioned or
-  recently-restarted node without requiring a full anti-entropy pass.
+  X is back") and replays it when the node returns. Hints are only created
+  during the first 3 hours (by default) of an outage, the hint window;
+  writes after that reach the node through read repair, for data that is
+  read, or anti-entropy repair — a direct, practical mechanism for catching
+  up a temporarily-partitioned or recently-restarted node without requiring
+  a full anti-entropy pass.
 - **Anti-entropy repair** (`nodetool repair`), run periodically as an
   explicit operational task rather than automatically, compares full data
   ranges across replicas (typically via **Merkle trees** — a tree of
@@ -131,7 +133,7 @@ made concrete here:
 ```mermaid
 flowchart TD
     Write["Write to key K"] -->|"consistency level ONE or QUORUM"| Replicas["Some replicas acknowledge,<br/>others may be temporarily unreachable"]
-    Replicas -->|"replica rejoins within hint window"| HH["Hinted handoff replays<br/>the missed write"]
+    Replicas -->|"missed within hint window,<br/>replica rejoins"| HH["Hinted handoff replays<br/>the missed write"]
     Read["Later read of key K"] -->|"replicas disagree"| RR["Read repair: write newest back<br/>to stale replicas, then return it"]
     Periodic["Scheduled nodetool repair"] -->|"Merkle tree comparison"| AE["Anti-entropy: reconcile any<br/>remaining, rarely-read divergence"]
 ```

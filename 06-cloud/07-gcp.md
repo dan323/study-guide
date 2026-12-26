@@ -75,15 +75,16 @@ flowchart TD
 For SCP-shaped guardrails, GCP splits the job. **IAM deny policies**
 (a deny overrides any role grant) and **principal access boundary**
 policies (which limit the resources a set of principals is eligible to
-reach) cap access, mirroring section 06 chapter 1's explicit-deny-always-
-wins and SCP-caps-the-maximum reasoning. **Organization Policies**
-(constraints) are a separate mechanism that restricts how resources may
-be configured, not which permissions a principal holds. An SCP covers
-ground that both of these cover on GCP. The point worth
-being precise about in an interview: GCP's default granting mechanism
-is inherently hierarchical, where AWS's is fundamentally flat-per-
-account with hierarchy-wide restriction bolted on separately — the two
-models get to a similar end state, but starting from opposite defaults.
+reach, but only for the permissions their enforcement version supports) cap
+access, mirroring section 06 chapter 1's explicit-deny-always-wins and
+SCP-caps-the-maximum reasoning. **Organization Policies** (constraints) are
+a separate mechanism that restricts how resources may be configured, not
+which permissions a principal holds. An SCP covers ground that both of these
+cover on GCP. The point worth being precise about in an interview: GCP's
+default granting mechanism is inherently hierarchical, where AWS's is
+fundamentally flat-per-account with hierarchy-wide restriction bolted on
+separately — the two models get to a similar end state, but starting from
+opposite defaults.
 
 ### Storage and databases: consistency history, cold-tier retrieval, and Spanner
 

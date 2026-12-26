@@ -78,7 +78,8 @@ A signed JWT is three base64url parts: header, payload, signature. It is
 A verifier must pin the accepted algorithms (never `none`, and never let
 the header switch an asymmetric key into an HMAC secret), verify the
 signature against the issuer's published keys (JWKS, selected by `kid`),
-and check `iss`, `aud`, and `exp`. Use a maintained library.
+and check `iss`, `aud`, `exp` and, if present, `nbf`. Use a maintained
+library.
 
 ### Lifetime and revocation
 

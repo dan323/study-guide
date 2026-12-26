@@ -25,7 +25,7 @@ including behind the load balancer. Verify certificates.
 | Layer | Protects against | Does not protect against |
 |---|---|---|
 | Disk or volume | Stolen media | Anyone using the running system |
-| Database (TDE) | Copied data files and backups | SQL through a valid account |
+| Database (TDE) | Copied data files and native backups | SQL through a valid account, unencrypted exports |
 | Application or field | Database administrators, SQL injection dumps | A compromised application |
 | Client-side (end to end) | The provider itself | A compromised client |
 

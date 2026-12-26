@@ -164,7 +164,9 @@ flowchart TD
 The diagram is a simplification in two ways. Permission boundaries and
 session policies can further cap what an identity-based policy grants,
 and a few resource types are stricter even within one account: a role's
-trust policy and a KMS key policy must permit the access themselves.
+trust policy must permit the access itself, and access to a KMS key must
+come from its key policy (directly, or by letting IAM policies grant it) or
+from a KMS grant on the key.
 
 Two consequences fall directly out of this evaluation order, and both
 show up repeatedly as interview questions and real production
