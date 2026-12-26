@@ -69,7 +69,7 @@ The tenant comes from the authenticated token, never from the request.
 | `POST /v1/expense-reports` | `Idempotency-Key` header |
 | `PUT /v1/expense-reports/{id}` | `If-Match` with the report version, drafts only |
 | `POST /v1/expense-reports/{id}/submit` | `If-Match` with the report version |
-| `POST /v1/expense-reports/{id}/withdraw` | Back to draft, new version |
+| `POST /v1/expense-reports/{id}/withdraw` | `If-Match`, submitted or rejected reports: back to draft, new version |
 | `POST /v1/approval-steps/{id}/decision` | Carries the version the approver saw |
 | `POST /v1/reimbursement-batches` | `Idempotency-Key` header |
 | `GET /v1/reimbursement-batches/{id}/file` | Short-lived download link |
@@ -104,6 +104,8 @@ CREATE TABLE receipt (
   upload_expires_at timestamptz NOT NULL,
   object_key text,                   -- server-only copy, set on complete
   sha256 bytea, extracted jsonb,
+  scan_status text NOT NULL DEFAULT 'PENDING'
+    CHECK (scan_status IN ('PENDING','CLEAN','INFECTED')),
   status text NOT NULL CHECK (status IN
     ('PENDING_UPLOAD','UPLOADED','EXTRACTING','EXTRACTED','FAILED')),
   attempt int NOT NULL DEFAULT 0, lease_until timestamptz,
@@ -149,6 +151,7 @@ The remaining tables, keyed the same way:
 | `policy_version` | Policy document by version |
 | `expense_line` | Report, receipt, category, date, money (see deep dive 1) |
 | `audit_event` | Report month, report, sequence, actor, action, details, hashes |
+| `admin_audit_event` | Tenant-level actions with no single report: sequence, actor, action, details, hashes |
 | `outbox` | Events to publish |
 | `idempotency_key` | Per user and key: request hash and response |
 | `reimbursement_batch` | Status (`BUILDING`, `READY`, `SENDING`, `ACCEPTED`, `REJECTED`, `NEEDS_REVIEW`), file key and hash |
@@ -192,10 +195,11 @@ stateDiagram-v2
     SUBMITTED --> DRAFT: withdraw, version + 1
     SUBMITTED --> APPROVED: last step approves
     SUBMITTED --> REJECTED: any step rejects
-    REJECTED --> DRAFT: revise, version + 1
+    REJECTED --> DRAFT: withdraw, version + 1
     APPROVED --> BATCHED: added to a batch
     BATCHED --> PAID: payment confirmed
     BATCHED --> APPROVED: batch refused or payment returned
+    PAID --> APPROVED: payment returned later
 ```
 
 ## Stress it
@@ -216,17 +220,32 @@ asks the object store to copy the object to a new key that no grant covers,
 and checks that copy. It then sets `object_key` and `UPLOADED` with an update
 that requires `PENDING_UPLOAD`, and writes an outbox row in the same
 transaction (section 02 chapter 5). Scanning, hashing, extraction and
-downloads read only `object_key`. Each call copies to a fresh key, so a
-concurrent or repeated `complete` cannot overwrite the winner's copy.
+downloads read only `object_key`. Each call copies to a fresh key, made of
+the tenant, the receipt ID and a random attempt suffix, so a concurrent or
+repeated `complete` cannot overwrite the winner's copy.
+
+The outbox event starts a malware scan, and `scan_status` begins at
+`PENDING`. A `CLEAN` result writes the outbox row that requests extraction,
+in the same transaction. A download link is signed, and a report can be
+submitted with the receipt, only when it is `CLEAN`. The queue's delivery
+limit and dead-letter queue bound retries of a file that breaks the scanner,
+and receipts that stay `PENDING` raise an alert.
 
 **Cost.** The service no longer sees the bytes, so type checks, malware
-scanning and hashing happen afterwards. The copy is an extra storage request
-per receipt, and unused uploads and losing copies need cleaning up. Clients
+scanning and hashing happen afterwards, and a slow scanner delays submission.
+The copy is an extra storage request per receipt.
+
+Cleanup covers both kinds of key. Upload grants only cover an `upload/`
+prefix, where a lifecycle rule expires every object some days after it was
+written, well beyond the grant expiry plus the sweeper margin below. A job
+reads the store's inventory of copies and deletes those whose receipt row is
+gone, or has left `PENDING_UPLOAD` with a different `object_key`. Clients
 disappear mid-flow, so a sweeper looks for `PENDING_UPLOAD` rows whose
 `upload_expires_at` passed more than a safety margin ago, which leaves time
 for an upload that started just before expiry. It completes those whose
-object exists, in the same way as `complete`, and deletes the rest with their
-objects.
+object exists, in the same way as `complete`. For the rest it deletes the row
+only `WHERE status = 'PENDING_UPLOAD'`, and removes the upload object only if
+that delete affected the row.
 
 ### Round 2: the OCR quota
 
@@ -254,6 +273,7 @@ UPDATE receipt
        lease_until = now() + interval '2 minutes'
  WHERE tenant_id = $1 AND receipt_id = $2
    AND attempt < $3                      -- maximum attempts
+   AND scan_status = 'CLEAN'
    AND (status = 'UPLOADED'
         OR (status = 'EXTRACTING' AND lease_until < now()))
 RETURNING attempt;
@@ -282,14 +302,15 @@ it. The provider can still be called, and billed, several times for one
 receipt, but not without bound.
 
 <a id="fig-cs-expense-extraction"></a>
-**Figure 10.6.3: direct upload followed by asynchronous extraction**
+**Figure 10.6.3: direct upload, then a malware scan, then asynchronous extraction**
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Expense service
     participant O as Object storage
-    participant Q as Extraction queue
+    participant Q as Queue
+    participant M as Malware scanner
     participant W as Worker
     participant P as OCR provider
     C->>S: create receipt
@@ -297,7 +318,10 @@ sequenceDiagram
     C->>O: upload image
     C->>S: complete
     S->>O: copy to a server-only key and check it
-    S->>Q: event via outbox relay
+    S->>Q: scan event via outbox relay
+    M->>Q: receive scan event
+    M->>S: record scan result
+    S->>Q: if clean, extraction event via outbox relay
     W->>Q: receive
     W->>S: claim receipt with lease
     W->>P: extract
@@ -386,7 +410,8 @@ COMMIT;
 
 Withdraw takes the same row lock, so one of the two goes first and the
 other sees its result. A retried approval finds the decision already set;
-answer success if it is the same actor and the same decision.
+answer success if it is the same actor and the same decision. Withdrawing a
+rejected report works the same way, and is how it gets revised.
 
 Rules around the chain: nobody approves their own report, the check for
 that runs when the chain is built and again on reassignment, and approvers
@@ -445,7 +470,11 @@ sequenceDiagram
 "Never arrived" is safe to act on only if the earlier request can no longer
 land, or the partner rejects a repeated reference. Otherwise go to review.
 `ACCEPTED` is not `PAID`: items become `PAID` or `RETURNED` from later
-status reports. A returned item frees its report for a new batch.
+status reports. `PAID` applies only to an `INCLUDED` item. A return can also
+arrive after confirmation. One transaction moves the item from `INCLUDED` or
+`PAID` to `RETURNED` and, only if that changed a row, its report from
+`BATCHED` or `PAID` back to `APPROVED`, with the audit and outbox rows. The
+report is then free for a new batch.
 
 The partner can also refuse a whole batch, at once or in a later status
 report: a bad file format, invalid account data, insufficient funds. One
@@ -458,7 +487,7 @@ batch, it becomes `ACCEPTED`. It is rejected and its reports released, as
 above, only once the partner confirms that nothing in it has been or will be
 paid. Silence is not a refusal. Both updates require the batch to still be in
 the expected status, so two reviewers cannot resolve it twice. A manual
-download has no protocol at all, so record who downloaded which hash and
+download has no protocol at all, so audit who downloaded which hash and
 rely on the finance process not to load it twice.
 
 ### 2. Tenant isolation and the audit trail
@@ -477,20 +506,27 @@ Apply it to every tenant table. The traps: superusers and roles with
 `BYPASSRLS` skip it, and table owners do too without `FORCE`, so the
 application uses an ordinary role. The tenant setting must be local to the
 transaction, or a pooled connection carries it into the next request.
-Background jobs that span tenants, such as the outbox relay, need their own
-narrowly granted role. It protects nothing outside the database: object
+Background jobs that span tenants, such as the outbox relay and the sweeper,
+would be stopped by this policy, and table grants do not bypass it. Give each
+its own role with `BYPASSRLS`, granted only the tables and commands the job
+needs. Such a role sees every tenant, so its code needs closer review. RLS
+protects nothing outside the database: object
 keys, caches, search indexes, queues and logs need the tenant too, and a
 download link is signed only after an authorization check.
 
 **Audit.** Write the audit event in the same transaction as the change, so
 there is no change without its record through this code path. Record actor,
 action, report version, policy version, rule results and the rate used.
-That is what answers "why was this accepted?". The application role gets
-`INSERT` and `SELECT` on the table and nothing else.
+That is what answers "why was this accepted?". Actions with no single report,
+such as publishing a policy, setting up a delegation or downloading a batch
+file, go to `admin_audit_event`, with its own sequence and hash chain per
+tenant. These are rare, so writers can take turns on one head row per tenant.
+The application role gets `INSERT` and `SELECT` on both audit tables and
+nothing else on them.
 
 To make tampering detectable, each event stores a hash of its content and
-the previous event's hash. Chain per report: the report row lock already
-serializes writers, while a per-tenant chain would serialize a whole
+the previous event's hash. Chain report events per report: the report row lock already
+serializes writers, while a per-tenant chain for them would serialize a whole
 company. A hash chain alone proves little, because an administrator can
 rewrite it end to end. Periodically write the chain heads to storage that
 forbids overwrite and deletion (write once, read many), under a separate
@@ -510,7 +546,8 @@ receipts with per-tenant data keys wrapped by a key management service
 | OCR provider down | No prefill | Manual entry, queue grows, circuit breaker on calls |
 | Object storage down | No uploads or receipt views | Drafts still save, submission blocked where policy requires a receipt |
 | Database primary fails | Writes stop | Fail over. With asynchronous replication recent commits can be lost, so use synchronous replication for this data |
-| Outbox relay down | No extraction or notifications | Rows wait, alert on the oldest unpublished row |
+| Malware scanner down | Receipts stay `PENDING`, reports with them cannot be submitted | Alert on the oldest pending receipt, never skip the scan |
+| Outbox relay down | No scans, extraction or notifications | Rows wait, alert on the oldest unpublished row |
 | Relay publishes twice | Duplicate events | Consumers claim or deduplicate (section 02 chapter 3). A rare duplicate email is accepted |
 | Worker dies mid-extraction | Receipt stuck | Lease expires, sweeper requeues, or marks `FAILED` after the last attempt |
 | Bad policy published | Wrong blocks or approvals | Versioned, so publish the previous document as a new version and list affected reports |
@@ -587,5 +624,6 @@ receipts with per-tenant data keys wrapped by a key management service
   decides.
 - Every waiting state needs a way out: retries have a limit, and a refused
   batch releases its reports.
-- What was approved must not change, including the receipt image.
+- What was approved must not change, including the receipt image, and no
+  receipt is downloaded or submitted before a clean scan.
 - Isolation and audit need layers, and each layer has a stated limit.
