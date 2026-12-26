@@ -572,16 +572,6 @@ receipts with per-tenant data keys wrapped by a key management service
 | Paying employees directly | Licensing, fraud, reconciliation | Payouts are the product |
 | Model auto-approval | Hard to justify or contest | Low values, opt-in, sampled human audit |
 
-## Staff-level Follow-ups
-
-- **Corporate card feed.** Match transactions to receipts, with uniqueness
-  on both sides so one receipt cannot satisfy two transactions.
-- **Duplicate claims.** A file hash catches identical files. Flag matching
-  merchant, date and amount for the approver, since two equal fares are real.
-- **Data residency.** A stack per region and a global tenant-to-region map.
-- **A budget that blocks spending.** Reports now contend on one budget row.
-  Use a conditional decrement in the approval transaction.
-
 ## Common Interview Questions
 
 - How do you stop a manager from approving an amount they never saw? The
@@ -596,6 +586,16 @@ receipts with per-tenant data keys wrapped by a key management service
   version, exchange rate, receipt copy and audit events.
 - How do you keep one tenant's data from another? Tenant-led keys, row-level
   security, and the tenant in object paths, caches and queues.
+
+## Staff-level Follow-ups
+
+- **Corporate card feed.** Match transactions to receipts, with uniqueness
+  on both sides so one receipt cannot satisfy two transactions.
+- **Duplicate claims.** A file hash catches identical files. Flag matching
+  merchant, date and amount for the approver, since two equal fares are real.
+- **Data residency.** A stack per region and a global tenant-to-region map.
+- **A budget that blocks spending.** Reports now contend on one budget row.
+  Use a conditional decrement in the approval transaction.
 
 ## Common Mistakes
 
