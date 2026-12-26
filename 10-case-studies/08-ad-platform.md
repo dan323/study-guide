@@ -67,6 +67,7 @@ CREATE TABLE campaign_day (
     budget_date   date    NOT NULL,
     cap_micros    bigint  NOT NULL CHECK (cap_micros >= 0),
     gross_micros  bigint  NOT NULL DEFAULT 0,  -- value delivered, may exceed cap
+    cap_version   bigint  NOT NULL DEFAULT 0,  -- version of the budget change applied
     PRIMARY KEY (campaign_id, budget_date)
 );
 
@@ -131,7 +132,9 @@ flowchart LR
     Ad -->|"winner and signed URLs"| Page
 ```
 
-**Cost.** Servers disagree for a few seconds after a change. A server whose delta consumer has fallen more than 10 seconds behind must remove itself from the load balancer, or "pause" silently stops working.
+**Cost.** Servers disagree for a few seconds after a change, and a server that stops applying deltas silently breaks "pause". To detect that, the source writes a timestamped heartbeat into the outbox every second, so it travels the same path as the changes: database, relay, log, server. A server whose newest applied heartbeat is more than 5 seconds old fails its health check, which with 1-second checks and two failures takes it out of rotation inside the 10-second requirement. Consumer offset lag is not enough, because a stalled relay shows an offset lag of zero.
+
+The load balancer, not the server, makes the final decision. It fails open: if ejecting the unhealthy servers would leave less than a set fraction of the fleet (say 70%), it keeps sending them traffic and raises an alert. A server cannot tell whether only it is behind or everyone is. During such a fleet-wide stall, urgent pauses travel on a separate kill list that the console writes directly and every ad server polls every few seconds.
 
 ### Round 2: the budget row becomes a hot spot
 
@@ -149,7 +152,7 @@ At $14 per second, a $10,000 daily budget is gone in 10,000 / 14 ≈ 714 seconds
 
 **Pacing** shapes delivery. A pacer compares each campaign's spend with a target curve (the expected traffic shape over the day, not a flat line) every few seconds and publishes a participation probability. Each ad server enters the campaign into an auction with that probability. No coordination happens per request. A token bucket per server is the alternative (section 05 chapter 6), but with 80 servers a small budget fragments into shares too small to spend.
 
-**Holds** bound what is in flight. When a campaign wins, the ad server reserves the cost in Redis before returning the ad. For CPM the hold is the price of one impression. For CPC it is the expected cost, price per click × predicted click probability ($2 × 1% = $0.02). The check and the reservation must be one atomic step, so they run as a Lua script (section 03 chapter 7). All three keys share a hash tag such as `{c123}`, so they land in the same Redis Cluster slot.
+**Holds** limit what is in flight. When a campaign wins, the ad server reserves the cost in Redis before returning the ad. For CPM the hold is the price of one impression. For CPC it is the expected cost, price per click × predicted click probability ($2 × 1% = $0.02). The check and the reservation must be one atomic step, so they run as a Lua script (section 03 chapter 7). All three keys share a hash tag such as `{c123}`, so they land in the same Redis Cluster slot.
 
 ```lua
 -- KEYS: budget:{c123}:DATE (cap, settled, held), holds:{c123}:DATE, expiry:{c123}:DATE
@@ -170,7 +173,45 @@ redis.call('HINCRBY', KEYS[1], 'held', ARGV[2])
 return 1
 ```
 
-The pacer creates the `budget` hash from the ledger (`held` starting at 0) before the day begins, and rebuilds it if it is lost. A second script releases holds whose expiry has passed. After a billing transaction commits, a third script releases the matching holds and sets `settled` to the larger of its current value and the `gross_micros` the transaction returned, so running it again is harmless.
+**If the reservation fails.** The script returns 0 when the budget is used up or the hash is missing, and the call can time out. In both cases the ad server drops every ad of that campaign and tries the next-ranked candidate, with its price recomputed against the one below it. It makes at most three attempts within the latency budget, then returns 204. A single timeout never means "serve without a hold". The reservation may still have succeeded, and that orphaned hold simply expires. Only a shard that a circuit breaker has declared down gets the degraded mode in the failure table.
+
+**Releasing holds follows billing progress, not the clock.** A billing transaction can be minutes or hours behind. If holds expired on wall-clock time while their events waited in a queue, the same money could be reserved again and again. So each collector writes a marker to every partition of the event log every second: "I have forwarded every event I accepted before time T." A collector that is spooling to disk cannot move T past its oldest unsent event. A billing consumer publishes a partition's **billing watermark**, the lowest T over all registered collectors, only after everything before those markers is committed to the ledger and settled in Redis (or, for an unreachable Redis shard, left to its rebuild). A new collector joins the registry before it accepts traffic. A second script releases a hold only when its expiry time is older than the lowest watermark of the campaign's partitions. If any part of the path stalls, holds stay, `settled + held` reaches the cap and the campaign stops. The pacer also lowers participation, and never raises it, while the watermark is more than a minute old. A collector that is gone for good must be removed from the registry by an operator, or the watermark never moves again.
+
+After a billing transaction commits, a third script releases the matching holds and sets `settled` to the larger of its current value and the `gross_micros` the transaction returned, so running it again is harmless.
+
+**Creating and changing budgets.** The pacer creates the next day's `campaign_day` rows and then their `budget` hashes before the day begins. A new campaign or a mid-day cap change goes into the campaign database with an outbox record that carries a version number, like any other configuration change. A budget applier consumes it in this order:
+
+1. Upsert `campaign_day` on the ledger shard, ignoring a version older than the stored one.
+2. Set `cap` in Redis from the stored row, again only if the version is not older. It leaves `settled` and `held` alone, except that a missing hash is built with the rebuild script.
+3. For a new campaign, only now let it into the ad index.
+
+```sql
+INSERT INTO campaign_day AS d (campaign_id, budget_date, cap_micros, cap_version)
+VALUES (123, '2026-03-02', 8000000000, 2)
+ON CONFLICT (campaign_id, budget_date) DO UPDATE
+SET cap_micros  = GREATEST(EXCLUDED.cap_micros, LEAST(d.gross_micros, d.cap_micros)),
+    cap_version = EXCLUDED.cap_version
+WHERE d.cap_version < EXCLUDED.cap_version;
+```
+
+A lowered cap therefore stops new holds within seconds, and a raised cap lets delivery resume.
+
+**Rebuilding.** The three keys can be lost independently, for example by eviction (so run this Redis with `noeviction`). A rebuild that set `held` to 0 while old holds survived would drive `held` negative when they were later released, and admit more than the cap. The rebuild script therefore discards the holds and the hash counters in one atomic step. The pacer runs it when the hash is missing or incomplete, and for every campaign on a shard that has been unreachable:
+
+```lua
+-- KEYS: budget:{c123}:DATE, holds:{c123}:DATE, expiry:{c123}:DATE
+-- ARGV: cap_micros, cap_version, gross_micros  (all read from the ledger)
+local b = redis.call('HMGET', KEYS[1], 'cap_version', 'settled')
+redis.call('UNLINK', KEYS[2], KEYS[3])
+redis.call('HSET', KEYS[1], 'held', 0,
+           'settled', math.max(tonumber(b[2]) or 0, tonumber(ARGV[3])))
+if not b[1] or tonumber(b[1]) <= tonumber(ARGV[2]) then
+  redis.call('HSET', KEYS[1], 'cap', ARGV[1], 'cap_version', ARGV[2])
+end
+return 1
+```
+
+The discarded holds were for ads already served, so a rebuild can cause some over-delivery.
 
 <a id="fig-cs-ads-hold"></a>
 **Figure 10.8.3: a hold at serve time, then charge and settlement after the billable event**
@@ -184,16 +225,18 @@ sequenceDiagram
     participant B as Billing consumer
     participant D as Ledger
     A->>R: reserve(auction, amount)
-    R-->>A: accepted
+    R-->>A: accepted (else try the next candidate)
     A-->>P: ad with signed URLs
     P->>L: billable event via collector
     L->>B: consume batch
     B->>D: insert new charges and add to gross in one transaction
     D-->>B: committed gross
     B->>R: release hold and raise settled
+    B->>B: publish billing watermark
+    Note over R,B: A hold with no event is released only after the watermark passes its expiry
 ```
 
-**Cost.** One more network call per filled request (139,000 per second across shards, with the 7,000 per second campaign on one of them), and a tight timeout on it. Holds are only as good as their expiry: too short and late events arrive unreserved, too long and unused money blocks delivery. CPM holds can expire after a few minutes. CPC holds are statistical, so they bound spend on average, not in the worst case. Redis replication is asynchronous, so a failover can lose recent holds. All of these produce over-delivery, never over-billing, because the invoice is capped in the ledger.
+**Cost.** One more network call per filled request (139,000 per second across shards, with the 7,000 per second campaign on one of them), and a tight timeout on it. Holds are only as good as their expiry: too short and late events arrive unreserved, too long and unused money blocks delivery. CPM holds can expire after a few minutes, and here CPC holds do too, on the assumption that most clicks arrive quickly. CPC holds are statistical, so they limit spend on average, not in the worst case. Tying release to the watermark trades delivery for safety: a stalled pipeline stops campaigns that are near their cap. Redis replication is asynchronous, so a failover can lose recent holds. All of these produce over-delivery, never over-billing, because the invoice is capped in the ledger.
 
 ### Round 4: events are lost or repeated
 
@@ -247,13 +290,13 @@ RETURNING d.campaign_id, d.gross_micros;
 COMMIT;
 ```
 
-The batch above holds the same click twice and adds it once. Commit the Kafka offset only after the database commit. A crash in between redelivers the batch, the inserts conflict and nothing is added. No separate "seen" marker exists that could be written without the money. Since the redelivered batch returns no rows, the consumer then reads `gross_micros` to redo the Redis settlement.
+The batch above holds the same click twice and adds it once. Commit the Kafka offset only after the database commit and the Redis settlement. If Redis stays unreachable past a limit, commit anyway, because the pacer rebuilds that shard from the ledger. A crash before the offset commit redelivers the batch, the inserts conflict and nothing is added. No separate "seen" marker exists that could be written without the money. Since the redelivered batch returns no rows, the consumer then reads `gross_micros` to redo the Redis settlement.
 
 Details that decide whether this is right:
 
 - **Which event bills.** The consumer bills impressions only for CPM tokens and clicks only for CPC tokens. One auction yields at most one charge of each type.
-- **Budget date** is derived from `auction_time` in the advertiser's time zone, so a late event is charged to the day that served it. `campaign_day` rows are created before the day starts.
-- **Lowering a cap mid-day** must not reduce what is already owed: set the new cap to at least `LEAST(gross_micros, cap_micros)`.
+- **Budget date** is derived from `auction_time` in the advertiser's time zone, so a late event is charged to the day that served it. `campaign_day` rows exist before any ad of that day is served (see "Creating and changing budgets" above).
+- **Lowering a cap mid-day** must not reduce what is already owed: the upsert above keeps the new cap at or above `LEAST(gross_micros, cap_micros)`.
 - **Retention.** Keep 7 daily partitions, and divert any event whose `auction_time` is older to manual review, because its duplicate may already be dropped. At 4×10⁹ rows of about 150 bytes, that is 600 GB per day and 4.2 TB for 7 days before indexes, spread over shards. Charging only CPM impressions and CPC clicks makes the real figure lower.
 - **Invalid traffic** (bots, click floods across many auctions) is not a duplicate problem. Filter the obvious cases before billing, and record later findings as append-only credits, never by editing charges.
 - **Reconciliation.** A daily job recomputes totals from the archived raw events, using the same rules, and compares them with the ledger. It catches bugs that idempotency cannot, such as a consumer that dropped events.
@@ -279,13 +322,13 @@ The model is now part of billing and pacing: if predicted CTR is twice the real 
 | What fails | Behaviour | Why acceptable |
 |---|---|---|
 | Feature store slow | Contextual-only model | Lower relevance, ads still serve |
-| Redis budget shard down | Campaigns with plenty of budget left (per the last pacer update) serve at a reduced rate without holds, campaigns near their cap stop | Over-delivery is limited and never billed |
+| Redis budget shard down | Campaigns with plenty of budget left (per the last pacer update) serve at a reduced rate without holds, and only while the billing watermark is fresh. Campaigns near their cap stop | Over-delivery is limited and never billed |
 | Redis failover loses holds | Some money is reserved twice | Ledger cap protects the advertiser |
 | Pacer down | Servers keep the last probability, then lower it after a timeout | Under-delivery is safer than a flat-out spend |
-| Config deltas stall | Lagging server leaves rotation. If all lag, the source is at fault: keep serving, honour a separately delivered kill list, alert | Avoids turning a stale index into a full outage |
-| Kafka unavailable to a collector | Spool to local disk, redirect the click anyway, forward later | The user is not blocked. Events on a lost disk are lost revenue |
+| Config deltas stall | A lagging server fails its health check and leaves rotation. If too many fail, the load balancer fails open: keep serving, honour the separately delivered kill list, alert | Avoids turning a stale index into a full outage |
+| Kafka unavailable to a collector | Spool to local disk, redirect the click anyway, forward later. The watermark stops advancing, so holds are kept and the pacer slows down | The user is not blocked and budgets are not reserved twice. Events on a lost disk are lost revenue |
 | Billing consumer crashes | Batch is redelivered | The unique key absorbs it |
-| Ledger shard down | Consumers stop and lag grows, pacing sees stale spend | Events wait in the log. Retention must exceed the worst outage |
+| Ledger shard down | Consumers stop and lag grows. Their watermark freezes, so holds are not released, campaigns near their cap stop and the pacer lowers participation | Events wait in the log. Retention must exceed the worst outage |
 | Unparseable event | Dead letter topic with alert (section 02 chapter 4) | Other events continue. It must be replayed, or money is lost |
 
 ## Rejected options
@@ -306,6 +349,14 @@ The model is now part of billing and pacing: if predicted CTR is twice the real 
 - **Prepaid accounts.** Add an account balance check, which spans campaigns and therefore shards. Holds and a periodic, conservative allocation per shard work the same way.
 - **Conversions billed days later.** The deduplication window, token expiry and budget attribution all have to grow.
 
+## Common Interview Questions
+
+- Why can over-delivery not be zero, and which of pacing, holds and the ledger cap is an actual guarantee?
+- A click URL is delivered three times, and the billing consumer crashes after committing. What is billed, and why?
+- The ledger is down for an hour. What happens to holds, delivery and invoices?
+- An advertiser halves the daily budget at noon. Which stores change, in what order, and what is still owed?
+- How do you rank a CPC ad against a CPM ad, and what breaks if the click model is off by a factor of two?
+
 ## Common Mistakes
 
 - Promising that a budget is never exceeded in delivery, without saying what happens to ads already served.
@@ -316,10 +367,18 @@ The model is now part of billing and pacing: if predicted CTR is twice the real 
 - Treating dashboard counts as invoice amounts.
 - Designing the event pipeline in detail and never stating the serving latency budget.
 
+## Red Flags
+
+- Holds that expire on a timer while the events they cover are still waiting to be billed.
+- Every ad server ejecting itself when configuration lags, so a stalled source takes down all serving.
+- Rebuilding the budget counters while keeping old holds, so later releases drive them negative.
+- "The budget is in Redis" with no answer for how a cap change or a new campaign reaches it.
+
 ## Key Takeaways
 
 - Split the system by guarantee: serving is fast and tolerates staleness, billing is slower and transactional.
-- Pacing shapes delivery, holds bound what is in flight, and the ledger cap protects the invoice. Only the last is a guarantee.
+- Pacing shapes delivery, holds limit what is in flight, and the ledger cap protects the invoice. Only the last is a guarantee.
+- Release holds as billing catches up, not as the clock advances.
 - Delivery is at-least-once. The charge insert and the spend update share a transaction, keyed by identifiers fixed at auction time.
 - Keep the serving path in memory, and push configuration to it with a bounded and monitored lag.
 - Name over-delivery as a cost you measure, not a bug you claim to have removed.
