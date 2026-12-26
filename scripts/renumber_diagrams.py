@@ -30,6 +30,7 @@ SECTION_CHAPTER = {
     "05-system-design": 5,
     "06-cloud": 6,
     "07-kubernetes": 7,
+    "08-observability": 8,
 }
 
 DIAGRAM_OLD_RE = re.compile(r"^\*\*Diagram:\s*(.+?)\*\*\s*$")

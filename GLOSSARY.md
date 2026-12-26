@@ -523,3 +523,47 @@ be sparse until more of `01-distributed-systems/` exists.
   Ingress Controller watches Ingress objects (the same reconciliation-
   loop pattern) and programs an actual proxy/load balancer to match.
   See `07-kubernetes/02-ingress.md`.
+- **StatefulSet** — a controller giving each replica a stable ordinal
+  name, DNS record and volume claim, with ordered rollout; it manages
+  identity, not data replication or failover. See
+  `07-kubernetes/03-statefulsets-daemonsets.md`.
+- **DaemonSet** — a controller running one copy of a Pod on every
+  matching node. See `07-kubernetes/03-statefulsets-daemonsets.md`.
+- **Job / CronJob** — a Job runs Pods until the work completes; a
+  CronJob creates Jobs on a schedule. Neither guarantees exactly-once
+  execution. See `07-kubernetes/04-jobs-cronjobs.md`.
+- **PersistentVolume, PersistentVolumeClaim, StorageClass** — a piece of
+  storage, a request for storage, and the recipe for provisioning it on
+  demand. See `07-kubernetes/05-volumes.md`.
+- **HPA / VPA / Cluster Autoscaler** — respectively scale Pod count, Pod
+  resource requests, and node count. See `07-kubernetes/06-autoscaling.md`.
+- **PodDisruptionBudget** — a limit on how many of a workload's Pods
+  voluntary disruptions may take down at once. See
+  `07-kubernetes/06-autoscaling.md`.
+- **CNI (Container Network Interface)** — the plugin interface through
+  which the Kubernetes Pod network is implemented. See
+  `07-kubernetes/07-networking.md`.
+- **NetworkPolicy** — rules restricting which traffic may reach or leave
+  selected Pods, effective only if the CNI plugin enforces them. See
+  `07-kubernetes/07-networking.md`.
+- **Service mesh** — a proxy data plane plus control plane providing
+  mTLS, request-level balancing, retries and telemetry outside
+  application code. See `07-kubernetes/07-networking.md`.
+- **Observability** — the ability to explain a system's behavior from the logs, metrics and traces it emits. See
+  `08-observability/01-logging.md`.
+- **Cardinality** — the number of distinct series a metric produces, the product of its label values; the main driver of metrics cost. See
+  `08-observability/02-metrics.md`.
+- **Trace and span** — a span is one timed operation; a trace is the tree of spans sharing a trace ID. See
+  `08-observability/03-tracing.md`.
+- **Tail sampling** — deciding whether to keep a trace after it completes, so errors and slow requests can be retained. See
+  `08-observability/03-tracing.md`.
+- **PromQL** — the Prometheus query language. See
+  `08-observability/04-prometheus-grafana.md`.
+- **OpenTelemetry** — a vendor-neutral standard and tooling for producing and transporting telemetry; not a storage backend. See
+  `08-observability/05-opentelemetry-jaeger.md`.
+- **SLI / SLO / SLA** — a measurement of user experience, an internal target for it, and a contract with consequences. See
+  `08-observability/06-slis-slos-slas.md`.
+- **Error budget** — the amount of failure an SLO permits, 1 minus the target, over its window. See
+  `08-observability/06-slis-slos-slas.md`.
+- **Burn rate** — how fast an error budget is being spent relative to a rate that would use exactly all of it over the window. See
+  `08-observability/07-alerting.md`.

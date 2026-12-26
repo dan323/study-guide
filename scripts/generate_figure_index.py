@@ -42,6 +42,7 @@ SECTION_TITLES = {
     "05-system-design": "05 - System Design",
     "06-cloud": "06 - Cloud",
     "07-kubernetes": "07 - Kubernetes",
+    "08-observability": "08 - Observability",
 }
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -218,6 +219,10 @@ def lang_display(lang):
         "java": "Java",
         "python": "Python",
         "protobuf": "Protobuf",
+        "http": "HTTP",
+        "json": "JSON",
+        "promql": "PromQL",
+        "yaml": "YAML",
         "pseudocode": "Pseudocode",
         "typescript": "TypeScript",
         "javascript": "JavaScript",
