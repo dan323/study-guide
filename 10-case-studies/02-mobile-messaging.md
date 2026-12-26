@@ -545,15 +545,19 @@ lagging worker cannot leak messages to someone who joined later.
 
 A cursor covers everything below it, so a member who was removed, added again
 and then acknowledged a newer message would appear to have received messages
-from the earlier membership that never reached them. So before it adds a former
-member again, the server copies the user's current cursors into the previous
-membership row (`delivered_at_rejoin`, `read_at_rejoin`). The user cannot yet
-see, or acknowledge, anything from the new membership, so the values belong to
+from the earlier membership that never reached them. So when it adds a former
+member again, the server reads the user's current cursors (0 if there are
+none) and writes them into the previous membership row (`delivered_at_rejoin`,
+`read_at_rejoin`), in the same transaction that inserts the new row. A retried
+add fails on `members_one_open` and rolls both back, so it cannot overwrite the
+saved values with newer ones. Until that transaction commits, the user cannot
+see or acknowledge anything from the new membership, so the values belong to
 the old one. Acknowledgments that arrive between removal and re-add still
 count. A device that syncs old messages only after the re-add leaves them
-shown as not delivered, which is the safe error. For the same reason, the
-sender's device applies a member's live cursor only to messages from that
-member's latest `joined_seq` onwards.
+shown as not delivered, which is the safe error. For the same reason, each
+receipt entry and live cursor frame carries the member's current `joined_seq`,
+and the sender's device applies the cursor only to messages from that `seq`
+onwards. It then does not depend on having the join message in its history.
 
 **The serial point.** Updating `last_seq` locks one row until commit, so one
 conversation commits at most about 1 / commit time. At 5 ms that is around
