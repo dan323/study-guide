@@ -88,7 +88,7 @@ Peak arrival (3x)    = about 104,000 cores' worth of work per second
 
 ```text
 POST /uploads                        header Idempotency-Key
-     {"filename": "a.mp4", "size_bytes": 600000000}
+     {"filename": "a.mp4", "size_bytes": 600000000, "visibility": "private"}
      -> {"upload_id", "video_id", "part_size"}
 POST /uploads/{upload_id}/part-urls  {"part_numbers": [1, 2, 3]}
      -> presigned PUT URLs
@@ -96,10 +96,13 @@ GET  /uploads/{upload_id}/parts      -> parts the store already holds
 POST /uploads/{upload_id}/complete   {"parts": [{"number": 1, "etag": "abc"}]}
 GET  /videos/{video_id}/playback     -> manifest URL plus a short-lived edge token
 POST /videos/{video_id}/views        {"session_id": "5f0c", "watched_ms": 31000}
+PATCH  /videos/{video_id}            {"visibility": "public"}
+DELETE /videos/{video_id}            -> removes the video
 ```
 
 Every endpoint that takes an `upload_id` or a private `video_id` checks
-ownership or permission.
+ownership or permission. Changing or removing any video requires ownership
+or an operator role.
 
 ```sql
 CREATE TABLE videos (
@@ -122,6 +125,7 @@ CREATE TABLE uploads (
     idempotency_key   text NOT NULL,
     request_hash      text NOT NULL,
     object_key        text NOT NULL,
+    size_bytes        bigint NOT NULL, -- declared by the client
     storage_upload_id text,
     part_size         bigint NOT NULL,
     parts             jsonb,           -- the client's part numbers and ETags
@@ -261,8 +265,9 @@ The order matters at both ends:
   up rows stuck there, checks whether the object exists, and either runs the
   final transaction or retries the storage call with the saved list. The
   final transaction is conditional on `state = 'completing'`, so two
-  finishers produce one outbox row. It moves the video to `processing` only
-  from `uploading`, so it cannot revive a removed video.
+  finishers produce one outbox row. It locks the `videos` row first, as
+  removal does, so the two cannot deadlock. It moves the video to
+  `processing` only from `uploading`, so it cannot revive a removed video.
 - **Rejected completion.** Not every storage error is worth retrying. If
   storage rejects the list (`InvalidPart`, `InvalidPartOrder`,
   `EntityTooSmall`), return the row to `open`, conditional on `completing`
@@ -273,15 +278,17 @@ The order matters at both ends:
 
 The outbox pattern (section 02
 chapter 5) gets the "start encoding" event out without a dual write. It can
-be delivered more than once. The consumer inserts tasks under their primary
-key with `ON CONFLICT DO NOTHING`, and ignores an event for a video that has
-failed, been removed or already published that generation in full.
+be delivered more than once. The consumer locks the `videos` row, ignores an
+event for a video that has failed, been removed or already published that
+generation in full, and otherwise inserts tasks under their primary key with
+`ON CONFLICT DO NOTHING`.
 
 **Cost:** more client logic, CORS and URL-expiry handling, and abandoned
 parts that are billed until removed. Add a lifecycle rule that aborts
 incomplete multipart uploads after a few days, and tell a client resuming
-later than that to start again. Uploaded files are untrusted: verify size
-and type after completion, and run decoders in a sandbox.
+later than that to start again. Uploaded files are untrusted: after
+completion, check the object's size against `uploads.size_bytes` and check
+its type, fail the video on a mismatch, and run decoders in a sandbox.
 
 ### Round 2: encoding falls behind
 
@@ -367,8 +374,12 @@ keys contain `video_id/generation/package_attempt/rendition/segment`, where
 `package_attempt` is the packaging task's `chunk_no` and `lease_token`. Two
 attempts never write the same key, so keys never change and can be cached for
 a long time. The playlists sit under the same prefix. The price is that 360p
-and audio segments are stored twice, once by each packaging task. A re-encode
-writes a new generation. No purge is needed for updates (see
+and audio segments are stored twice, once by each packaging task, until
+cleanup. After the full publish, delete the per-chunk encoder outputs. A day
+later (longer than the longest video, for players still on the early
+manifest), delete the early package's prefix and those of failed or stale
+attempts. The storage estimate counts only what remains. A re-encode writes
+a new generation. No purge is needed for updates (see
 section 04 chapter 6).
 
 At peak, 4.2M viewers fetching a 4-second segment each make about 1M
@@ -481,7 +492,11 @@ WHERE video_id = $1 AND generation = $2 AND rendition = $3 AND chunk_no = $4
   stays.
 
 The first task is `split`. Once it knows the chunk count, it inserts the rest
-in the same token-conditional transaction that marks it `done`. The two
+in the same token-conditional transaction that marks it `done`. Every
+transaction that inserts tasks (the outbox consumer, split and a re-encode)
+starts with `SELECT status FROM videos WHERE video_id = $1 FOR UPDATE` and
+inserts nothing for a removed or failed video. Removal takes the same lock,
+so it either sees the new tasks or prevents them. The two
 `package` tasks are chunk 0 (early) and chunk 1 (full). Downstream tasks
 start `blocked`. After finishing, a transaction locks the `videos` row, checks
 whether every input of the next stage is `done` or `skipped`, and moves that
@@ -570,7 +585,11 @@ Break-even                 = 0.33 / 0.0004 = about 800 views
 
 If only 60% of viewers can decode it, break-even is about 1,400 views
 (ignoring the extra storage). So encode H.264 for everything, and re-encode
-with the better codec only when a video passes a view threshold. This rests
+with the better codec only when a video passes a view threshold. The new
+generation's master playlist must list both codecs, each variant with its
+`CODECS` string, or viewers who cannot decode the new one lose playback. It
+can point at the existing H.264 and audio playlists, which must then be
+kept. Encode the new variants with the same segment boundaries. This rests
 on views being heavily skewed toward a small share of videos, which you
 should confirm from data. The same skew argues for moving old, unwatched
 sources and top renditions to colder storage.
@@ -595,19 +614,30 @@ then every switch to private needs an edge deny rule that stays in place.
 
 Removing a video:
 
-1. Set `status = 'removed'`, stop issuing tokens, and mark its unfinished
-   tasks `failed` so that workers cannot record new results.
+1. In one transaction that first locks the `videos` row (`FOR UPDATE`), set
+   `status = 'removed'`, mark unfinished tasks `failed` so that workers cannot
+   record new results, and move an unfinished upload to `aborted` so that
+   `complete` is rejected. Then stop issuing tokens and abort the multipart
+   upload in storage.
 2. If waiting for tokens to expire is not acceptable (a legal takedown), add
    an edge deny rule for the video's prefix.
-3. Delete the objects, **then** purge the shield, then the edge. Purging
+3. Delete the objects, including the source, **then** purge the shield, then
+   the edge. Purging
    first would let the next miss fetch the object again and cache it with a
    long TTL.
-4. Sweep the prefix again later: a stalled worker can still upload an orphan,
-   and a fetch already in flight during the purge can leave a cached copy, so
-   repeat the purge too.
+4. Later, repeat the upload abort and sweep the source key and the prefix
+   again: a stalled worker can still upload an orphan, and a completion call
+   already in flight can still create the source. A fetch in flight during the
+   purge can leave a cached copy, so repeat the purge too.
 
 Access ends within a bounded window, not instantly. Bytes already on a
 viewer's device cannot be recalled.
+
+Object storage records neither visibility nor removal, so a failover must
+not lose those writes. Commit removals and visibility changes to a
+synchronous standby (in PostgreSQL, `synchronous_commit` can be set per
+transaction), report success only after it confirms, and fail over only to
+that standby. The cost is that these requests stall while it is unavailable.
 
 ## Failure modes
 
@@ -615,7 +645,7 @@ viewer's device cannot be recalled.
 |---|---|---|
 | Upload API | New and completing uploads stall, part PUTs with issued URLs continue | Stateless replicas, client retries with backoff and jitter (section 05 chapter 7) |
 | Playback API | No new or renewed tokens, so playback stops as tokens expire | Stateless replicas in several zones, and players renew well before expiry |
-| Metadata database | No uploads, task claims or new playback tokens | Replica with failover, short metadata cache for public playback. An asynchronous replica can lose recent writes on failover, so reconcile against object storage |
+| Metadata database | No uploads, task claims or new playback tokens | Replica with failover, short metadata cache for public playback. An asynchronous replica can lose recent writes on failover. Reconcile uploads and manifests against object storage. Removals and visibility changes need a synchronous standby |
 | Outbox relay | Videos sit in `processing` | Alert on the age (`created_at`) of the oldest unpublished row. It resumes where it left off |
 | Encoder | Task lease expires | The sweeper returns it to `pending` and another worker retries |
 | Object storage in one region | Cache misses fail, cached content still plays | Cross-region replication for popular content if the availability target needs it |
