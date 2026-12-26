@@ -731,6 +731,19 @@ standby is unavailable.
 | A synchronous counter increment per view | Hot-row contention, duplicates on retry | Low traffic, approximate counts acceptable |
 | Peer-to-peer delivery | Unpredictable quality, mobile upload and privacy costs | Very large simultaneous audiences on good networks |
 
+## Common Interview Questions
+
+- Why upload directly to object storage, and how does a client resume after
+  losing 90% of an upload?
+- An encoder stalls, loses its lease and then wakes up. What stops it from
+  overwriting segments or rolling the manifest back?
+- How can a video be watchable in a few minutes when the fleet is smaller
+  than the peak encoding load?
+- What goes into the CDN cache key, and how does a private or removed video
+  stop being served?
+- How does the view count stay correct when the stream processor restarts and
+  replays the log?
+
 ## Staff-level Follow-ups
 
 - **Live streaming.** Segments are produced as the stream arrives, playlists
@@ -749,19 +762,6 @@ standby is unavailable.
 - **Cost must fall by half.** Trim the ladder for rarely watched videos,
   tune bitrate per title, cap default resolution on small screens, raise hit
   ratio, and negotiate or move delivery.
-
-## Common Interview Questions
-
-- Why upload directly to object storage, and how does a client resume after
-  losing 90% of an upload?
-- An encoder stalls, loses its lease and then wakes up. What stops it from
-  overwriting segments or rolling the manifest back?
-- How can a video be watchable in a few minutes when the fleet is smaller
-  than the peak encoding load?
-- What goes into the CDN cache key, and how does a private or removed video
-  stop being served?
-- How does the view count stay correct when the stream processor restarts and
-  replays the log?
 
 ## Common Mistakes
 
