@@ -320,10 +320,11 @@ The write transaction, at PostgreSQL's default `READ COMMITTED` level:
    ```
 
    Zero rows means the revision moved (412) or the flag is archived (409): roll
-   back. Create runs an `INSERT` here instead, and the primary key rejects an
-   existing key. `/kill` sets `enabled` to false in the stored definition and
-   increments `revision`, without the `revision = $3` condition but still with
-   `NOT archived`.
+   back. Create runs an `INSERT` here instead, which sets `archived` from the
+   definition with the same expression as the `UPDATE`, and the primary key
+   rejects an existing key. `/kill` sets `enabled` to false in the stored
+   definition and increments `revision`, without the `revision = $3` condition
+   but still with `NOT archived`.
 3. Insert the `flag_change` row with that version.
 4. Commit.
 
@@ -569,7 +570,7 @@ archived key: old code would obey the new flag.
 | Sending rules to browsers | Leaks unreleased feature names and targeted IDs, and users can edit them | Public, non-sensitive rules in an offline-first app |
 | Stored per-user assignments | A lookup and a huge table | Assignments must survive rule changes, as in some long experiments |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **"A kill switch must act within 1 second."** Keep streaming, remove the
   fetch from the path by sending the delta on the stream itself, and
