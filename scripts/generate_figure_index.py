@@ -259,7 +259,11 @@ def main():
 
             # Case studies show working schemas and payloads inline without
             # captions; only captioned examples belong in the index.
-            if rel_path.startswith("10-case-studies") and fig["text"].startswith("(unlabeled"):
+            if (
+                rel_path.startswith("10-case-studies")
+                and fig["kind"] == "code"
+                and fig["text"].startswith("(unlabeled")
+            ):
                 continue
 
             if fig["kind"] == "code":
@@ -275,7 +279,8 @@ def main():
     out.append("# Figure Index\n")
     out.append(
         "Every code example and diagram in the handbook, indexed and linked "
-        "back to where it appears. Each entry's link text is exactly the "
+        "back to where it appears (in the case studies, only captioned code "
+        "examples are listed). Each entry's link text is exactly the "
         "numbered `Figure <chapter>.<subsection>.<n>` or "
         "`Example <chapter>.<subsection>.<n>` caption printed directly "
         "beneath that figure in its chapter - click through and you land on "
