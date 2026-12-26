@@ -294,7 +294,7 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 10.5.4: life of a chunk, from claim to physical deletion](../10-case-studies/05-file-sync.md#fig-cs-sync-gc) — *Design a Cloud File Storage and Sync Platform*
 - [Figure 10.6.1: baseline, with every step handled by one service](../10-case-studies/06-expense-management.md#fig-cs-expense-baseline) — *Design an Expense Management Platform*
 - [Figure 10.6.2: report states, where any change after submission creates a new version](../10-case-studies/06-expense-management.md#fig-cs-expense-states) — *Design an Expense Management Platform*
-- [Figure 10.6.3: direct upload followed by asynchronous extraction](../10-case-studies/06-expense-management.md#fig-cs-expense-extraction) — *Design an Expense Management Platform*
+- [Figure 10.6.3: direct upload, then a malware scan, then asynchronous extraction](../10-case-studies/06-expense-management.md#fig-cs-expense-extraction) — *Design an Expense Management Platform*
 - [Figure 10.6.4: an ambiguous send is resolved by asking, never by blindly resending](../10-case-studies/06-expense-management.md#fig-cs-expense-export) — *Design an Expense Management Platform*
 - [Figure 10.7.1: the baseline records a pending payment, calls the provider outside any transaction, then records the outcome](../10-case-studies/07-payment-processing.md#fig-cs-payment-baseline) — *Design a Payment Processing System*
 - [Figure 10.7.2: a payment leaves pending or unknown only on evidence, and a timeout is not evidence](../10-case-studies/07-payment-processing.md#fig-cs-payment-states) — *Design a Payment Processing System*
