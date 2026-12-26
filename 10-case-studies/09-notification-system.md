@@ -40,7 +40,9 @@ or mobile carrier can still delay or drop the message afterwards.
 
 Assumptions: 50 million registered users, 10 million daily active, 1.5 push
 devices per user. Per day: 50 million device pushes (5 per active user),
-10 million emails, 500,000 SMS. A campaign can target every user.
+10 million emails, 500,000 SMS. A campaign can target every user by push. Email
+campaigns reach only users opted in to marketing email, assumed to be 10
+million, and add to the daily figures. SMS campaigns are out of scope.
 
 Average load:
 
@@ -68,9 +70,17 @@ non-blocking I/O, not a very large fleet.
 Storage: 60.5 million delivery records a day x 1 KB (assumed) = about 60 GB a
 day. With 30 days retained and three copies, about 1.8 TB x 3 = 5.4 TB.
 
-Database writes: each send needs at least three row writes (create, claim,
-record result), so the campaign is about 31,000 row writes/s. We assume one
-relational primary is comfortable at about 10,000/s for this workload.
+Database writes during a campaign:
+
+- Each send needs at least three delivery row writes (create, claim, record
+  result): 10,400 x 3 = about 31,200/s for push.
+- Each targeted user also gets a notification row, inserted and later marked
+  `planned`: 6,900 x 2 = about 13,800/s.
+- An email campaign running alongside, at the 600/s set in round 1, adds
+  600 x 5 = 3,000/s.
+
+That is about **48,000 row writes/s**. We assume one relational primary is
+comfortable at about 10,000/s for this workload.
 
 ## API and data model
 
@@ -161,12 +171,13 @@ Accepting a request is one insert, so two concurrent retries cannot both win:
 ```sql
 INSERT INTO notification (user_id, notification_id, producer_id, idempotency_key,
     request_hash, category, payload, state, send_at, expires_at, republish_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + $11::interval)
 ON CONFLICT (user_id, producer_id, idempotency_key) DO NOTHING
 RETURNING notification_id;
 ```
 
-`$8` is `scheduled` for a future `send_at`, otherwise `accepted`. If no row
+`$8` is `scheduled` for a future `send_at`, otherwise `accepted`. `$11` is how
+long to wait before assuming the queue message was lost. If no row
 comes back, read the existing one: same request hash returns the original ID,
 a different hash returns 409. Deduplication lasts as long as the row is kept.
 
@@ -198,14 +209,20 @@ it commits first, and a relay publishes it. A sweeper republishes any
 `accepted` notification or `pending` delivery whose `republish_at` has passed,
 then pushes that time forward. A lost queue message therefore delays a send
 rather than losing it. A queue message delivered twice is handled by the
-atomic claim in the deep dive. `republish_at` is never set earlier than
-`not_before`, and the sweeper marks `pending` rows past `expires_at` as
-`expired` instead of republishing them.
+atomic claim in the deep dive.
+
+Whoever publishes a row sets `republish_at` well beyond the time a healthy
+message waits in that queue, say 30 seconds for urgent classes and 5 minutes
+for bulk, so queued work is not published again. It is never set earlier than
+`not_before`. Instead of republishing, the sweeper marks a `pending` delivery
+`expired` if it is past `expires_at`, or `cancelled` if its notification was
+cancelled.
 
 The planner locks the notification row (`SELECT ... FOR UPDATE`), checks it is
 still `accepted`, inserts deliveries with `ON CONFLICT DO NOTHING` and marks it
-`planned`, all in one transaction. It publishes delivery IDs after commit, and
-the sweeper covers a crash in between.
+`planned`, all in one transaction. After commit it publishes the IDs of
+deliveries that are due now. The sweeper publishes the rest when their time
+comes, and covers a crash in between.
 
 ## Stress it
 
@@ -219,16 +236,20 @@ on arrival.
 **Fix: isolate by channel and priority.** Separate queues and separate worker
 pools for each combination, so a slow email provider cannot occupy push
 workers and bulk cannot occupy critical ones. This is the bulkhead of section
-05 chapter 7.
+05 chapter 7. The planner's input queue is split by priority in the same way.
 
 Separate queues are not enough, because all lanes share each provider's quota.
-Give bulk its own cap below the provider limit. A bulk send takes a token from
-both the bulk bucket and the provider bucket, atomically. Critical and normal
-take only from the provider bucket. For email, a 1,000/s limit with bulk capped
-at 600/s leaves 400/s, above the 350/s peak estimated for other mail.
+Reserve part of it for critical sends: normal and bulk together draw from a
+non-critical bucket that is smaller than the provider limit. Bulk also has its
+own, lower cap, so it cannot take all of the non-critical share. A send takes a
+token from every bucket on its path, atomically. For email, assume security
+mail peaks at 50/s and transactional mail at 300/s. With a 1,000/s limit,
+capping non-critical at 900/s and bulk at 600/s keeps 100/s that only critical
+sends can use, and leaves at least 300/s for normal. Apply the same rule to
+every provider account.
 
 <a id="fig-cs-notify-priority"></a>
-**Figure 10.9.2: separate lanes per priority, with bulk capped below the provider limit**
+**Figure 10.9.2: separate lanes per priority, with provider quota reserved for critical sends**
 
 ```mermaid
 flowchart LR
@@ -239,27 +260,38 @@ flowchart LR
     N --> NW["normal workers"]
     B --> BW["bulk workers"]
     BW --> BB["bulk bucket<br/>600 per second"]
-    BB --> G["provider bucket<br/>1000 per second"]
+    BB --> NC["non-critical bucket<br/>900 per second"]
+    NW --> NC
+    NC --> G["provider bucket<br/>1000 per second"]
     CW --> G
-    NW --> G
     G --> E["Email provider"]
 ```
 
-The campaign expander also paces itself. It walks the audience in batches,
-keeps a cursor, and creates rows at the send rate (50 million users / 7,200 s
-= about 6,900 users/s) instead of materializing 75 million rows up front. It
-inserts with the campaign ID as idempotency key, so restarting from an old
-cursor creates no second notification for the same user.
+The campaign expander also paces itself, separately for each channel, because
+channels drain at very different speeds. It walks each channel's audience in
+batches with its own cursor, instead of materializing every row up front:
 
-**Cost:** more queues and pools to operate, idle critical capacity, and a
-10 million email campaign at 600/s takes 16,700 s, about 4.6 hours.
+- Push: 50 million users / 7,200 s = about 6,900 users/s, or 10,400 sends/s.
+- Email: 600 users/s, the bulk cap.
+
+It pauses while the planner's bulk queue or that channel's bulk queue holds
+more than a minute of work, so a slower provider slows expansion instead of
+piling up `pending` rows for the sweeper to republish. It inserts one
+notification per user and channel, with the campaign ID and channel as
+idempotency key, so restarting from an old cursor creates no duplicates.
+
+**Cost:** more queues and pools to operate, reserved quota that sits idle, and
+the 10 million email campaign at 600/s takes 16,700 s, about 4.6 hours.
+Emailing all 50 million users at that rate would take about 23 hours and need a
+higher contracted limit.
 
 ### Round 2: the database becomes the limit
 
-The campaign's 31,000 row writes/s is three times our assumed primary budget.
+The campaign's 48,000 row writes/s is nearly five times our assumed primary
+budget.
 
 **Fix: shard by `user_id`** (section 01 chapter 8). Eight shards carry about
-3,900 writes/s each if users spread evenly. Each user's notifications,
+6,000 writes/s each if users spread evenly. Each user's notifications,
 deliveries and preferences sit on one shard, so planning and deduplication stay
 single-shard transactions. Queue messages carry `user_id` to route the worker.
 
@@ -278,7 +310,8 @@ provider account (section 05 chapter 6). On 429, honour `Retry-After`. FCM's
 guidance is to wait 60 seconds if the header is absent.
 
 **Retries.** Use exponential backoff with jitter, stored as `not_before` with
-state back to `pending`, not a sleeping worker. Stop at `expires_at`. Permanent
+state back to `pending`, not a sleeping worker. Stop at `expires_at` or at the
+attempt limit. Permanent
 errors (invalid number, unregistered device token) go to `failed` without
 retry, and the token or address is invalidated. Unparseable queue messages go
 to a dead letter queue (section 02 chapter 4).
@@ -323,21 +356,33 @@ Three different duplicates need three different defences:
 | Queue redelivers, or planner runs twice | Unique delivery key, then an atomic claim |
 | Worker sends, then loses the response or crashes | No general defence unless the provider deduplicates |
 
-The claim is a single conditional update:
+The claim is a single conditional update. It first takes a share lock on the
+parent notification, which makes it wait for a cancel in progress:
 
 ```sql
-UPDATE delivery
+WITH parent AS (
+  SELECT n.user_id, n.notification_id, n.category, n.payload
+  FROM delivery d
+  JOIN notification n USING (user_id, notification_id)
+  WHERE d.user_id = $1 AND d.delivery_id = $2 AND n.state <> 'cancelled'
+  FOR SHARE OF n
+)
+UPDATE delivery d
 SET state = 'sending', lease_token = $3,
     lease_until = now() + interval '60 seconds',
-    attempt_count = attempt_count + 1
-WHERE user_id = $1 AND delivery_id = $2
-  AND state = 'pending'
-  AND not_before <= now() AND expires_at > now()
-RETURNING channel, target_id, attempt_count;
+    attempt_count = d.attempt_count + 1
+FROM parent p
+WHERE d.user_id = $1 AND d.delivery_id = $2
+  AND d.notification_id = p.notification_id
+  AND d.state = 'pending'
+  AND d.not_before <= now() AND d.expires_at > now()
+RETURNING d.notification_id, d.channel, d.target_id, d.attempt_count,
+          d.resend_if_unknown, p.category, p.payload;
 ```
 
-No row means someone else has it, or it is finished, early or expired. The
-result is recorded only by the lease holder:
+No row means someone else has it, or it is finished, cancelled, early or
+expired. The returned columns are what the worker needs to build the message
+and handle a failure. The result is recorded only by the lease holder:
 
 ```sql
 UPDATE delivery
@@ -351,17 +396,18 @@ our row, not the provider: a worker paused past its lease can still send.
 
 `sending` is a recoverable state, never a "done" marker written ahead of the
 effect. When a lease expires the outcome is unknown, and the sweeper applies the
-stored policy:
+stored policy, with `$1` as the attempt limit:
 
 ```sql
 UPDATE delivery
-SET state = CASE WHEN resend_if_unknown THEN 'pending' ELSE 'unknown' END,
+SET state = CASE WHEN resend_if_unknown AND attempt_count < $1
+                 THEN 'pending' ELSE 'unknown' END,
     lease_token = NULL, lease_until = NULL, republish_at = now()
 WHERE state = 'sending' AND lease_until < now();
 ```
 
-The worker applies the same policy when it sees a timeout itself. In both
-paths, a row that has reached its attempt limit is not resent.
+The worker applies the same rule when it sees a timeout itself. A send that was
+definitely not accepted goes to `failed` once the limit is reached.
 
 <a id="fig-cs-notify-states"></a>
 **Figure 10.9.4: delivery state machine**
@@ -371,13 +417,15 @@ stateDiagram-v2
     [*] --> pending
     pending --> sending: atomic claim
     sending --> suppressed: opted out or suppressed
+    sending --> expired: quiet hours outlast expiry
     pending --> cancelled: producer cancels
     pending --> expired: past expiry
     sending --> accepted: provider accepts
-    sending --> failed: permanent error
-    sending --> pending: safe to retry
+    sending --> failed: permanent error or attempts used up
+    sending --> pending: retry allowed or quiet hours
     sending --> unknown: ambiguous and no resend
     unknown --> accepted: delivery callback
+    unknown --> failed: delivery callback
     accepted --> [*]
 ```
 
@@ -409,7 +457,7 @@ WITH due AS (
   FOR UPDATE SKIP LOCKED
 )
 UPDATE notification n
-SET state = 'accepted', republish_at = now()
+SET state = 'accepted', republish_at = now() + interval '30 seconds'
 FROM due
 WHERE n.user_id = due.user_id AND n.notification_id = due.notification_id
 RETURNING n.user_id, n.notification_id;
@@ -435,8 +483,8 @@ sequenceDiagram
     P->>Q: publish delivery IDs
     Q->>W: deliver ID
     W->>D: claim delivery
-    W->>D: recheck opt-out and suppression
-    W->>W: call provider or mark suppressed
+    W->>D: recheck opt-out, suppression and quiet hours
+    W->>W: call provider, defer or mark suppressed
 ```
 
 - **Preferences apply at send time.** A user who opts out after scheduling must
@@ -444,16 +492,34 @@ sequenceDiagram
   bulk delivery can wait hours. An opt-out that arrives during the provider
   call is too late for that message.
 - **Quiet hours** move `not_before` to the end of the window for non-critical
-  messages. If that is past `expires_at`, the delivery expires.
+  messages. If that is past `expires_at`, the delivery expires. The planner
+  applies this, and the worker checks again, because a queued or retried
+  delivery can come up inside the window. The worker then releases its claim as
+  shown below.
 - **Local time.** "09:00 for each user" becomes one UTC `send_at` per user,
   computed from a named timezone, not a fixed offset. Define what happens to
   times that daylight saving skips or repeats. For schedules months ahead,
   store local time and zone and recompute, because timezone rules change.
 - **Spikes.** Everyone picks 09:00. Spread non-urgent sends with a random
-  offset over several minutes. The rate caps bound the damage anyway.
+  offset over several minutes, including at the end of quiet hours. The rate
+  caps bound the damage anyway.
 - **Cancellation** locks the notification row, marks it `cancelled` and cancels
   its `pending` deliveries. A delivery already `sending` cannot be recalled, so
-  the API reports what was and was not stopped.
+  the API reports what was and was not stopped. If that attempt ends back in
+  `pending`, the claim refuses it and the sweeper marks it `cancelled`.
+
+Releasing a claim for quiet hours, with `$4` as the end of the window, gives the
+attempt back because no provider call was made:
+
+```sql
+UPDATE delivery
+SET state = CASE WHEN $4 < expires_at THEN 'pending' ELSE 'expired' END,
+    not_before = $4, republish_at = $4,
+    attempt_count = attempt_count - 1,
+    lease_token = NULL, lease_until = NULL
+WHERE user_id = $1 AND delivery_id = $2
+  AND lease_token = $3 AND state = 'sending';
+```
 
 Marketing email also needs one-click unsubscribe (RFC 8058 headers) and
 prompt suppression. Large mailbox providers require this of bulk senders.
@@ -467,11 +533,11 @@ prompt suppression. Large mailbox providers require this of bulk senders.
 | Planner crashes mid-plan | Transaction rolls back | Redelivery or sweeper replans |
 | Worker crashes mid-send | Lease expires | Resend or `unknown` by policy |
 | One database shard down | Its users get nothing new | Replica failover. Asynchronous replication can lose recent state, causing lost or repeated sends |
-| Rate limiter store down | No shared budget | Each worker falls back to a conservative static share |
+| Rate limiter store down | No shared budget | Each worker falls back to a conservative static share that keeps the critical reserve |
 | Preference lookup fails | Unknown consent | Retry. Hold marketing. Send security messages, which have no opt-out |
 | Provider outage | Lane backs up | Breaker opens, fail over or wait, expire stale messages |
 | Bad template or producer loop | Mass wrong messages | Per-producer and per-user rate caps, campaign pause switch, staged rollout to a small share first |
-| Recovery after a long outage | Huge stale backlog | Expiry drops dead messages, rate caps pace the rest |
+| Recovery after a long outage | Huge stale backlog | Expiry drops dead messages, rate caps pace the rest, the sweeper republishes only into queues with room |
 
 Watch, per channel and priority: age of the oldest pending delivery, time from
 request to provider acceptance, rate of `unknown` and `failed`, bounce and
@@ -504,7 +570,7 @@ complaint rates, and breaker state.
   alone would need 25,000/s for its 45 million.
 - **Per-user frequency cap, such as three marketing messages a day.** A counter
   row on the user's shard, incremented conditionally in the planning
-  transaction.
+  transaction. Record the campaign ID too, so its push and email count once.
 - **Digests.** Hold events per user and render one message at the window's end,
   which adds a state before planning.
 - **Ordering per user.** Partition the queue by `user_id` and send one at a
@@ -512,6 +578,17 @@ complaint rates, and breaker state.
   pushes out of order, so put a sequence or timestamp in the payload.
 - **Multiple regions.** Give each user a home region that owns their rows.
   Failover needs a rule for in-flight sends, which are unknown.
+
+## Common Interview Questions
+
+- Why does an API call return 202, and what can a producer learn afterwards?
+- How do you stop a retried request or a redelivered queue message from sending
+  twice? Which duplicate can you not prevent?
+- Why are separate priority queues not enough to protect login codes?
+- A provider call times out. Do you resend a login code? A promotion?
+- A user opts out, or enters quiet hours, while their message is queued. What
+  happens?
+- A producer cancels while a worker is sending. What can you still promise?
 
 ## Common Mistakes
 
@@ -525,14 +602,23 @@ complaint rates, and breaker state.
 - Ignoring provider quotas when promising a campaign window.
 - Retrying invalid tokens and bounced addresses forever.
 
+## Red Flags
+
+- Promising exactly-once delivery, or that "accepted" means the user saw it.
+- Quoting a campaign window from fleet size, without checking provider quotas
+  and audience size per channel.
+- Adding queues or workers as the only answer to a shared provider limit.
+- A retry or cancel design that ignores deliveries already in flight.
+
 ## Key Takeaways
 
 - The hard limits are usually external: provider quotas set the campaign
   window, whatever your own fleet can do.
-- Priority isolation needs separate queues, separate workers and a reserved
-  share of each provider's quota.
+- Priority isolation needs separate queues, separate workers and a share of
+  each provider's quota that only critical sends can use.
 - Deduplicate at each boundary you control with unique keys and atomic claims.
   At the provider boundary a timeout leaves the outcome unknown, so choose per
   message class between a possible duplicate and a possible loss.
 - Failover is safe for rejected requests and risky for ambiguous ones.
-- Schedules belong in a database. Preferences are evaluated when sending.
+- Schedules belong in a database. Preferences and quiet hours are checked again
+  when sending, and a cancelled notification is never claimed again.
