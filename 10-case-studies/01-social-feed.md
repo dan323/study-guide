@@ -502,8 +502,8 @@ second on average and about 7,000 at peak. At 8 bytes per ID it is about
 themselves.
 
 - *Miss*: write a short-lived fill token for the reader, read `follows` from
-  the primary of the reader's shard, and store the set only if the token is
-  still there (one script).
+  the primary of the reader's shard, and store the set only if the token still
+  holds the value this fill wrote (one script).
 - *Follow or unfollow*: after the commit, delete both the set and the token,
   so a fill that read the old rows cannot store them. The consumer that
   updates the by-followee copy deletes them again, in case the service
