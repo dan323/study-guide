@@ -103,7 +103,8 @@ By default every Pod can reach every other, across namespaces. A
 Once any policy selects a Pod for a direction, everything not listed in
 that direction is denied; policies are additive. Two traps: the CNI
 plugin must enforce policies, or they are accepted and silently ignored;
-and a default-deny egress policy blocks DNS unless you allow it.
+and a default-deny egress policy blocks DNS unless you allow it. Also,
+policies do not block traffic to a Pod from the node it runs on.
 
 <a id="fig-network-policy-default-deny"></a>
 **Figure 7.7.3: with default-deny in place, only explicitly allowed paths succeed**

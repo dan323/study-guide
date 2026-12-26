@@ -42,11 +42,15 @@ fields.
   "version": "4.2.1",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "event": "payment_failed",
-  "user_id": "u-4812",
+  "order_id": "o-91823",
   "attempts": 3,
   "error_type": "GatewayTimeout"
 }
 ```
+
+The example deliberately logs an order ID, not a user ID: identifiers that
+point to a person are personal data, and belong in logs only if an approved
+policy covers access and retention.
 
 Three habits matter more than the format: a stable `event` name separate
 from human prose, consistent field names across services, and a

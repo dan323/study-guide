@@ -230,14 +230,14 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 8.2.2: aggregate the histogram buckets first, then compute the quantile](../08-observability/02-metrics.md#fig-histogram-aggregation) — *Metrics*
 - [Figure 8.3.1: a trace — nested spans showing that one downstream call dominates the request](../08-observability/03-tracing.md#fig-trace-waterfall) — *Distributed Tracing*
 - [Figure 8.3.2: each hop keeps the trace ID and becomes the parent of the next span](../08-observability/03-tracing.md#fig-context-propagation) — *Distributed Tracing*
-- [Figure 8.3.3: head sampling decides before the outcome is known; tail sampling decides after](../08-observability/03-tracing.md#fig-head-vs-tail-sampling) — *Distributed Tracing*
+- [Figure 8.3.3: head sampling decides before the outcome is known; tail sampling decides after a wait window](../08-observability/03-tracing.md#fig-head-vs-tail-sampling) — *Distributed Tracing*
 - [Figure 8.4.1: Prometheus discovers and scrapes targets, evaluates rules, and hands firing alerts to Alertmanager](../08-observability/04-prometheus-grafana.md#fig-prometheus-architecture) — *Prometheus and Grafana*
 - [Figure 8.4.2: independent Prometheus servers per cluster feed one global, long-term store](../08-observability/04-prometheus-grafana.md#fig-prometheus-scaling) — *Prometheus and Grafana*
 - [Figure 8.5.1: node agents collect locally; a gateway tier applies central policy and tail sampling](../08-observability/05-opentelemetry-jaeger.md#fig-otel-collector-topology) — *OpenTelemetry and Jaeger*
 - [Figure 8.5.2: Jaeger's role — ingest, store, and query traces](../08-observability/05-opentelemetry-jaeger.md#fig-jaeger-flow) — *OpenTelemetry and Jaeger*
 - [Figure 8.6.1: the indicator measures, the objective sets the internal bar, the agreement sets the contractual floor](../08-observability/06-slis-slos-slas.md#fig-sli-slo-sla) — *SLIs, SLOs, and SLAs*
 - [Figure 8.6.2: the error budget decides whether the next unit of effort goes to features or to reliability](../08-observability/06-slis-slos-slas.md#fig-error-budget-policy) — *SLIs, SLOs, and SLAs*
-- [Figure 8.6.3: availability of a serial chain is the product of its parts](../08-observability/06-slis-slos-slas.md#fig-serial-availability) — *SLIs, SLOs, and SLAs*
+- [Figure 8.6.3: availability of a serial chain with independent failures is the product of its parts](../08-observability/06-slis-slos-slas.md#fig-serial-availability) — *SLIs, SLOs, and SLAs*
 - [Figure 8.7.1: both windows must exceed the threshold before anyone is paged](../08-observability/07-alerting.md#fig-multiwindow-burn) — *Alerting*
 - [Figure 8.7.2: many raw alerts become one routed notification](../08-observability/07-alerting.md#fig-alert-routing) — *Alerting*
 

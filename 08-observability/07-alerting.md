@@ -38,6 +38,10 @@ hour. Alerting on two windows together — a long one to prove it matters
 and a short one to prove it is still happening — catches fast outages
 quickly and clears soon after recovery.
 
+The budget-spent figures below assume traffic is spread evenly over the
+window. With a request-based SLO, the same burn rate during a peak hour
+consumes more of the budget, and during a quiet hour less.
+
 | Severity | Burn rate | Windows | Budget spent |
 |---|---|---|---|
 | Page | 14.4 | 1 h and 5 min | 2% |
@@ -49,8 +53,17 @@ quickly and clears soon after recovery.
 
 ```yaml
 groups:
-  - name: checkout-slo
+    - name: checkout-slo
     rules:
+      - record: slo:error_ratio:rate1h
+        expr: |
+          sum by (service) (rate(http_requests_total{status=~"5.."}[1h]))
+          / sum by (service) (rate(http_requests_total[1h]))
+      - record: slo:error_ratio:rate5m
+        expr: |
+          sum by (service) (rate(http_requests_total{status=~"5.."}[5m]))
+          / sum by (service) (rate(http_requests_total[5m]))
+
       - alert: CheckoutErrorBudgetFastBurn
         expr: |
           slo:error_ratio:rate1h{service="checkout"} > (14.4 * 0.001)
@@ -79,8 +92,9 @@ minimum request count or use synthetic traffic.
 ### Routing and noise control
 
 An **Alertmanager** or equivalent groups related alerts into one
-notification, deduplicates, routes to the owning team, escalates when
-unacknowledged, and supports silences for planned work. **Inhibition**
+notification, deduplicates, routes to the owning team, and supports silences for planned
+work. Alertmanager does not track acknowledgements: escalating an
+unanswered page is the job of the paging service it sends to. **Inhibition**
 suppresses downstream alerts when a known parent has fired.
 
 <a id="fig-alert-routing"></a>

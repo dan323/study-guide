@@ -43,9 +43,10 @@ for ordinary workloads.
 Mounted ConfigMaps and Secrets are updated eventually after the object
 changes, but environment variables and `subPath` mounts are not, and the
 application still has to notice the new file. Secrets are base64-encoded,
-which is not encryption: enable encryption at rest for `etcd`, restrict
-read access with RBAC, or keep the source of truth in an external secret
-manager.
+which is not encryption. Secrets kept in Kubernetes need both encryption at
+rest for `etcd` and least-privilege RBAC, because neither does the other's
+job. An external secret manager can be the source of truth, but if it syncs
+values into Kubernetes Secrets the same protections still apply.
 
 ### PersistentVolume, Claim, and StorageClass
 
@@ -90,7 +91,11 @@ sequenceDiagram
 | `ReadWriteMany` | Read-write by many nodes |
 | `ReadWriteOncePod` | Read-write by a single **Pod** |
 
-The trap is that `ReadWriteOnce` is per node, so two Pods on the same node
+Access modes are mainly used to match claims to volumes and are not write
+protection: for data that must not change, mount it `readOnly` and enforce
+that in the storage backend too.
+
+Another trap is that `ReadWriteOnce` is per node, so two Pods on the same node
 can both mount it. Block storage (EBS, Persistent Disk) is generally
 single-node; many writers need a file system service (EFS, Filestore,
 CephFS), with different latency and locking behavior. A single-replica

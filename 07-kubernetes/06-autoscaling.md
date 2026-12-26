@@ -114,14 +114,22 @@ sequenceDiagram
 ```
 
 A new node can take minutes. To hide that, teams keep spare capacity with
-low-priority placeholder Pods: real workloads preempt them immediately,
-and the evicted placeholders are what trigger the next node.
+low-priority placeholder Pods: real workloads preempt them, and the replacement placeholders, now Pending,
+trigger the next node. Three details make this work. A controller such as a
+Deployment must recreate the placeholders. Their priority must be below real
+workloads but not below the autoscaler's expendable cutoff (`-10` by
+default), or their being Pending is ignored. And they should have a zero or
+very short termination grace period, since capacity is not free until they
+are gone.
 
 ### Disruption budgets
 
 Scaling down and consolidation evict Pods. A **PodDisruptionBudget**
 states how many may be down from voluntary disruption, such as
-`minAvailable: 2`. It does not protect against crashes or node failure.
+`minAvailable: 2`. It is honored by the eviction API, used by node drains and consolidation. It
+does not protect against crashes or node failure, does not limit a workload
+controller deleting Pods during a rollout or scale-down, and scheduler
+preemption respects it only on a best-effort basis.
 An overly strict budget — `minAvailable` equal to the replica count —
 blocks node drains, stalling both scale-down and upgrades. Scale-in also
 needs graceful shutdown: handle `SIGTERM`, finish in-flight work, and
@@ -131,7 +139,7 @@ allow for the delay before traffic stops arriving.
 
 | Decision | Gains | Costs |
 |---|---|---|
-| HPA on CPU | Works out of the box | Misses I/O-bound saturation |
+| HPA on CPU | Simple; needs only Metrics Server or another `metrics.k8s.io` provider | Misses I/O-bound saturation |
 | HPA on demand metric | Tracks real load | Needs a metrics pipeline |
 | Low target utilization | Headroom for spikes | Idle capacity paid for |
 | VPA applying changes | Requests stay accurate | Disruption on recreate |

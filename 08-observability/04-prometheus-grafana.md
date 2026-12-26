@@ -75,6 +75,12 @@ histogram_quantile(
 and produces false spikes. The `le` label must survive the aggregation,
 or the buckets are lost.
 
+In the error ratio, a service that has never exported a 5xx series returns
+no result rather than zero, and a brand-new series needs two samples before
+`rate` yields anything. Initialize the expected status series to zero at
+startup, and alert on missing scrapes separately so that absent data is not
+read as success.
+
 **Recording rules** precompute expensive expressions so dashboards and
 alerts stay fast.
 
@@ -98,6 +104,11 @@ replicate. The usual progression is:
 2. Split by team or cluster (functional sharding).
 3. Ship samples to a horizontally scalable store (Thanos, Cortex, Mimir,
    or a managed service) for a global view and long retention.
+
+When both replicas of a pair write to such a store, it must be told they are
+duplicates, or sums double-count. Give them a shared cluster label and a
+distinct replica label and configure the store's deduplication (in Mimir,
+the HA tracker; in Thanos, the querier's replica label).
 
 <a id="fig-prometheus-scaling"></a>
 **Figure 8.4.2: independent Prometheus servers per cluster feed one global, long-term store**
