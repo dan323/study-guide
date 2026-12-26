@@ -238,8 +238,11 @@ send signed headers as signed, but test that your storage also rejects a body
 of another length, and do not let the limit rest on it alone. Without it, a
 client could put up to 5 GiB into each of those part numbers. So a job also
 lists the parts of `open` uploads, adds up their sizes and, if the total
-exceeds `size_bytes`, moves the upload to `aborted` and aborts it in storage.
-Uploading a part number again replaces that part. This bounds one upload. A
+exceeds `size_bytes`, moves the upload to `aborted`, only if it is still
+`open`, and aborts it in storage. If that call fails, the lifecycle rule for
+incomplete uploads removes the parts later. A client can complete an upload
+before the job sees it, so the size check after completion also deletes an
+oversized object. Uploading a part number again replaces that part. This bounds one upload. A
 per-owner quota has to bound how many uploads one account opens.
 
 <a id="fig-cs-video-resumable-upload"></a>
@@ -309,7 +312,9 @@ later than that to start again. Uploaded files are untrusted: after
 completion, check the object's size against `uploads.size_bytes` again as a
 backstop and check its type, fail the video on a mismatch (cancelling any
 tasks it already has, as described in the deep dive), and run decoders in a
-sandbox.
+sandbox. The transaction that fails it for a mismatch also sets `removed_at`
+and `cleanup_due_at`, so the removal worker (deep dive) deletes the stored
+object and retries until it succeeds.
 
 ### Round 2: encoding falls behind
 
