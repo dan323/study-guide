@@ -92,7 +92,10 @@ POST /v1/provider/webhooks                 (called by the provider)
 A `POST` answers `201` with `"status": "succeeded"` or `"declined"`, or
 `202` with `"status": "processing"`. A repeat with the same key returns the
 payment's **current** state, so a `202` can later become a final answer.
-The same key with a different body is rejected with `422`. Amounts are
+`request_hash` covers the method, the path (including any `payment_id`) and
+the body, and the same key with a different request is rejected with `422`.
+Hashing the body alone would let one key reused for an equal refund on
+another payment return the first refund. Amounts are
 integers in the currency's minor unit, never floating point, and the number
 of decimals differs between currencies.
 
@@ -203,7 +206,8 @@ sequenceDiagram
     S-->>C: 201 succeeded
 ```
 
-The claim is atomic. There is no "look up the key, then insert":
+The claim is atomic. A read of the key may come first as a shortcut for
+repeats, but it never decides that a request is new. Only the insert does:
 
 ```sql
 BEGIN;
@@ -318,8 +322,16 @@ transactions of about 5 ms each, 580 payments/s keeps only about
 - A **bulkhead** (section 05 chapter 7): at most 1,000 concurrent provider
   calls. At 0.5 s that allows 2,000 calls/s. At 10 s it allows only 100.
 - A **circuit breaker** around the provider.
-- When either rejects, answer `503` with `Retry-After` **before** claiming
-  the key or inserting anything, so the retry is a clean first attempt.
+- Look up the idempotency key first, read only. A known key with a matching
+  `request_hash` returns the current state (a mismatch is `422`), whatever
+  the bulkhead or breaker says. Otherwise a client that lost the response
+  would get `503` for a payment that already exists.
+- Apply both limits only to new claims (payments and refunds): take a
+  bulkhead slot and check the breaker **before** claiming the key, and free
+  the slot if the claim conflicts. When either rejects, answer `503` with
+  `Retry-After` and record nothing. The client retries with the same key: a
+  `503` says that this request recorded nothing, not that no earlier or
+  concurrent request with that key did.
 - A shorter user-facing wait: after 2 s answer `202`, keep the call running,
   and let the client poll.
 
@@ -346,8 +358,13 @@ CREATE TABLE provider_events (
     payload       jsonb NOT NULL,
     received_at   timestamptz NOT NULL DEFAULT now(),
     next_attempt_at timestamptz NOT NULL DEFAULT now(),
-    processed_at  timestamptz
+    attempts      int NOT NULL DEFAULT 0,
+    processed_at  timestamptz,
+    parked_at     timestamptz
 );
+
+CREATE INDEX provider_events_due ON provider_events (next_attempt_at)
+    WHERE processed_at IS NULL AND parked_at IS NULL;
 
 CREATE TABLE outbox (
     outbox_id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -360,10 +377,29 @@ CREATE TABLE outbox (
 
 The endpoint verifies the signature, inserts with
 `ON CONFLICT (event_id) DO NOTHING`, commits, and only then returns `200`.
-A worker applies each unprocessed event and sets `processed_at` **in the
-same transaction** as the payment transition, so a crash leaves the event
-unprocessed, not lost. An event that keeps failing is parked and alerted on
-(section 02 chapter 4).
+A worker first claims due events, counting the attempt in its own commit so
+that a failure or crash cannot erase it:
+
+```sql
+UPDATE provider_events
+SET attempts = attempts + 1, next_attempt_at = now() + interval '60 seconds'
+WHERE event_id IN (
+    SELECT event_id FROM provider_events
+    WHERE processed_at IS NULL AND parked_at IS NULL
+      AND next_attempt_at <= now()
+    ORDER BY next_attempt_at
+    LIMIT 10
+    FOR UPDATE SKIP LOCKED)
+RETURNING event_id, payload, attempts;
+```
+
+It then applies each event and sets `processed_at` **in the same
+transaction** as the payment or refund transition, so a crash leaves the
+event unprocessed, not lost. An event that still fails on its tenth attempt
+gets `parked_at` and raises an alert (section 02 chapter 4). So does one
+claimed with `attempts` above ten, without being run, which covers an event
+that crashes the worker. Parked is not processed: after a fix, clear
+`parked_at`, reset `attempts` and let it run again.
 
 Order is not trusted. The state machine refuses to move backwards, and when
 an event is ambiguous or looks stale the worker fetches the current object
@@ -446,9 +482,9 @@ Provider idempotency has limits you must read in its documentation:
 Resending also charges a customer who may have given up. A short window of
 minutes is a product decision, and `review` covers the rest.
 
-Refunds follow the same pattern, with one addition: reserve the amount
-atomically before calling, so two concurrent refunds cannot exceed the
-payment.
+Refunds follow the same pattern, with `refund_id` as the provider key and
+merchant reference, and one addition: reserve the amount atomically before
+calling, so two concurrent refunds cannot exceed the payment.
 
 ```sql
 CREATE TABLE refunds (
@@ -458,8 +494,12 @@ CREATE TABLE refunds (
     status        text NOT NULL CHECK (status IN
         ('pending','unknown','review','succeeded','declined','failed')),
     provider_ref  text UNIQUE,
-    next_check_at timestamptz
+    next_check_at timestamptz,
+    created_at    timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE INDEX refunds_to_check ON refunds (next_check_at)
+    WHERE status IN ('pending', 'unknown');
 
 UPDATE payments SET refund_reserved_minor = refund_reserved_minor + $2
 WHERE payment_id = $1 AND status = 'succeeded'
@@ -467,9 +507,33 @@ WHERE payment_id = $1 AND status = 'succeeded'
 ```
 
 The refund's idempotency key, the reservation and the `pending` refund row
-commit together. Zero rows updated means the refund is not allowed, so roll
-back. Release the reservation only on a definitive failure, never on a
-timeout.
+commit together, with `next_check_at` set as for a payment. Zero rows
+updated means the refund is not allowed, so roll back.
+
+The resolver claims `pending` and `unknown` refunds with the same
+`SKIP LOCKED` query, run against `refunds`. It uses `created_at`, which is
+never overwritten, to decide whether a resend is still inside the window.
+
+Release the reservation only on a definitive failure, never on a timeout,
+and only as part of the transition that records that failure:
+
+```sql
+-- $2 is 'declined' or 'failed'
+WITH closed AS (
+    UPDATE refunds SET status = $2
+    WHERE refund_id = $1 AND status IN ('pending', 'unknown', 'review')
+    RETURNING payment_id, amount_minor)
+UPDATE payments p
+SET refund_reserved_minor = p.refund_reserved_minor - closed.amount_minor
+FROM closed
+WHERE p.payment_id = closed.payment_id;
+```
+
+If the webhook and the resolver both report the failure, the second one
+matches no refund row and releases nothing. Releasing separately could free
+another refund's reservation, which the `CHECK` would not notice. A success
+reported later for a `declined` or `failed` refund is a contradiction and
+opens an exception.
 
 ### Reconciliation
 
@@ -540,7 +604,7 @@ shrinks PCI DSS scope but does not remove it:
 | Service crashes after the call | Row stays `pending` | Resolver picks it up |
 | Database primary | No new payments | Fail over to a synchronous replica. Calls in flight become unknown |
 | Both synchronous replicas | Commits stall | Require any 1 of 2, so losing one does not stop writes (section 01 chapter 7) |
-| Provider down | New payments rejected | Breaker, `503`, resolver backs off |
+| Provider down | New payments rejected | Breaker, `503` for new keys only, resolver backs off |
 | Response to client lost | Client unsure | Same key returns current state |
 | Webhooks delayed or lost | Slower resolution | Resolver and reconciliation |
 | Outbox relay or broker | Fulfilment lags | Rows accumulate, then drain. Alert on oldest age |
@@ -549,9 +613,9 @@ shrinks PCI DSS scope but does not remove it:
 With asynchronous replication, a failover could lose a committed `pending`
 row for a charge that went through. Only reconciliation would find it.
 
-Alert on: age of the oldest `unknown` payment, count in `review`, success and
-decline rates, unbalanced entries (should be zero), unprocessed events and
-open reconciliation exceptions.
+Alert on: age of the oldest `unknown` payment or refund, count in `review`,
+success and decline rates, unbalanced entries (should be zero), unprocessed
+and parked events, and open reconciliation exceptions.
 
 ## Rejected options
 
@@ -585,18 +649,42 @@ open reconciliation exceptions.
 - **100 times the volume.** Shard by order, keep the ledger append-only per
   shard with balanced entries inside one shard, and aggregate for accounting.
 
+## Common Interview Questions
+
+- The call to the provider times out. What is stored, what does the client
+  see and who finishes the payment?
+- How do a double click, a client retry and a redelivered webhook each avoid
+  moving money twice?
+- Why not hold a database transaction open across the provider call?
+- Two partial refunds arrive at once. What stops them exceeding the payment,
+  and what releases a reservation when one fails?
+- What does reconciliation find that idempotency keys and webhooks cannot?
+- Which components see a card number, and what stays in PCI DSS scope?
+
 ## Common Mistakes
 
 - Treating a timeout as a failure.
-- Checking for a key and then inserting it, in two steps.
+- Deciding that a request is new by reading the key, then inserting it.
 - Saying the design gives "exactly once" instead of naming the retries,
   the deduplication and the reconciliation that bound duplicates.
 - Marking an event or key "done" before its effect is committed.
 - Generating a new provider key on each retry.
+- Answering `503` to a repeat of a key that already has a payment.
+- Releasing a refund reservation outside the refund's status transition.
 - Floating-point amounts, or amounts without a currency.
 - A mutable balance as the only record of money.
 - Assuming webhooks are ordered, unique or authentic.
 - No reconciliation.
+
+## Red Flags
+
+- "If the call times out, mark it failed and let the customer try again."
+- "The queue or the provider gives us exactly once", with no key, state
+  machine or reconciliation behind it.
+- "A nightly job or support fixes a wrong entry by updating the row."
+- "If the provider has no record of it, it is safe to send it again", with no
+  regard to the request's age or the key's retention.
+- "We use hosted fields, so PCI DSS no longer applies to us."
 
 ## Key Takeaways
 
