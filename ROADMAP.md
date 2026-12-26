@@ -185,13 +185,15 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 
 ## 09 — Security
 
-- ⬜ OAuth, OIDC, JWT
-- ⬜ mTLS
-- ⬜ Secrets management
-- ⬜ Encryption at rest and in transit
-- ⬜ PCI, GDPR
-- ⬜ Rate limiting for abuse prevention
-- ⬜ Authentication vs authorization
+- ✅ `01-authentication-authorization.md` — Authentication vs. Authorization
+- ✅ `02-oauth-oidc-jwt.md` — OAuth, OIDC, and JWT
+- ✅ `03-mtls-zero-trust.md` — mTLS and Workload Identity
+- ✅ `04-secrets-management.md` — Secrets Management
+- ✅ `05-encryption.md` — Encryption in Transit and at Rest
+- ✅ `06-abuse-rate-limiting.md` — Rate Limiting for Abuse Prevention
+- ✅ `07-pci-gdpr.md` — PCI DSS and GDPR
+
+**Section 09 — Security is complete.**
 
 ## 10 — Case Studies
 
@@ -209,10 +211,12 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 
 ## 11 — Staff Interview
 
-- ⬜ How Staff interviews differ from Senior interviews
-- ⬜ Technical leadership and architecture reviews
-- ⬜ Driving consensus without authority
-- ⬜ Communicating tradeoffs
-- ⬜ Migration strategies and legacy systems
-- ⬜ Incident response and postmortems
-- ⬜ Organizational design and technical vision
+- ✅ `01-staff-vs-senior.md` — Staff vs. Senior Interviews
+- ✅ `02-technical-leadership-architecture-reviews.md` — Technical Leadership and Architecture Reviews
+- ✅ `03-consensus-without-authority.md` — Driving Consensus Without Authority
+- ✅ `04-communicating-tradeoffs.md` — Communicating Tradeoffs
+- ✅ `05-migrations-legacy-systems.md` — Migrations and Legacy Systems
+- ✅ `06-incident-response-postmortems.md` — Incident Response and Postmortems
+- ✅ `07-organizational-design-technical-vision.md` — Organizational Design and Technical Vision
+
+**Section 11 — Staff Interview is complete.**
