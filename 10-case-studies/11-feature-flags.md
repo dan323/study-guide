@@ -88,20 +88,24 @@ Management API (used by the UI and automation):
 | Endpoint | Purpose |
 |---|---|
 | `GET /envs/{env}/flags/{key}` | Current definition and its `revision` |
+| `POST /envs/{env}/flags` | Create a flag. Returns 409 if the key exists, archived or not |
 | `PUT /envs/{env}/flags/{key}` | Replace it. Requires `If-Match: <revision>`, returns 412 if it moved |
-| `POST /envs/{env}/flags/{key}/kill` | Set `enabled` to false, with no revision check |
+| `POST /envs/{env}/flags/{key}/kill` | Set `enabled` to false, with no revision check. Still increments `revision` |
 | `GET /envs/{env}/flags/{key}/history` | Audit entries |
 
 The revision check is optimistic locking (section 03 chapter 3): two people
 editing the same flag cannot silently overwrite each other. The kill endpoint
-skips it because disabling is safe to repeat.
+skips the check because disabling is safe to repeat. It still increments the
+revision, so an edit prepared before the kill gets 412 and cannot turn the
+feature back on unnoticed.
 
-SDK API (read only):
+SDK API (the environment comes from the SDK key):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /sdk/snapshot` | Full ruleset for the environment of the SDK key, with `ETag` |
-| `GET /sdk/changes?epoch=E&since=V` | Changes after version V, or 410 if no longer retained |
+| `GET /sdk/current` | Pointer to the latest published `(epoch, version)`, with `ETag` |
+| `GET /sdk/snapshots/{epoch}-{version}` | Full ruleset at a published version (immutable) |
+| `GET /sdk/deltas/{epoch}-{version}` | The one change that made this version (immutable), or 404 if not retained |
 | `GET /sdk/stream` | Server-sent events (a long-lived HTTP response) announcing new versions |
 | `POST /client/evaluate` | Takes a context, returns only the resulting values |
 | `POST /sdk/usage` | Aggregated evaluation counts |
@@ -149,6 +153,7 @@ CREATE TABLE environment (
   name              text   NOT NULL UNIQUE,
   epoch             integer NOT NULL DEFAULT 1,
   version           bigint NOT NULL DEFAULT 0,
+  published_epoch   integer NOT NULL DEFAULT 0,
   published_version bigint NOT NULL DEFAULT 0
 );
 
@@ -214,9 +219,10 @@ problem is the other case: after each change every instance downloads the
 whole snapshot, 2 GB per change.
 
 **Fix:** version each environment and send deltas. A relay tier holds
-streaming connections and announces `(epoch, version)`. The SDK fetches
-changes since its own version. Polling every 30 seconds stays on as a
-backstop, because a stream can die without either end noticing.
+streaming connections and announces `(epoch, version)`. The SDK fetches the
+deltas between its own version and that one. Polling `/sdk/current` every 30
+seconds stays on as a backstop, because a stream can die without either end
+noticing.
 
 <a id="fig-cs-flags-architecture"></a>
 **Figure 10.11.1: control plane writes, data plane distributes and evaluates**
@@ -248,15 +254,22 @@ take down the control plane.
 **Fix:**
 
 - Publish immutable objects named by version,
-  `snapshots/{env}/{epoch}-{version}`, served through a CDN (section 04
-  chapter 6). One small `current` pointer per environment has a TTL of a few
-  seconds.
+  `snapshots/{env}/{epoch}-{version}` and `deltas/{env}/{epoch}-{version}`,
+  served through a CDN (section 04 chapter 6). One small `current` pointer per
+  environment has a TTL of a few seconds.
+- Keep one delta per version, not one per pair of versions. A subscriber at
+  version 37 that hears of 42 fetches deltas 38 to 42, and every subscriber
+  behind it shares the same cached objects. If the gap is large (say more than
+  50), the epoch differs or a delta returns 404, it fetches the snapshot.
 - Reconnect and retry with exponential backoff and jitter (section 05 chapter
   7).
 - SDKs never read the management database.
 
-**Cost:** the pointer TTL adds to propagation delay. CDN objects need
-authentication by SDK key at the edge, since a ruleset is sensitive.
+**Cost:** catching up takes one request per missed version. The pointer TTL
+adds to propagation delay for instances that are only polling (a stream
+notice already names the version). CDN objects need authentication at the
+edge, since a ruleset is sensitive: the edge checks the SDK key and maps the
+`/sdk/...` path to that environment's object.
 
 ### Round 4: a segment with a million users
 
@@ -280,25 +293,59 @@ unacceptable for entitlements.
 
 ### 1. Propagating configuration without going backwards
 
-The write transaction:
+The write transaction, at PostgreSQL's default `READ COMMITTED` level:
 
-1. `UPDATE environment SET version = version + 1 WHERE id = $1 RETURNING
-   version`. The row lock is held until commit, so changes to one environment
-   are serialized and versions become visible in order, without gaps.
-2. Update the flag `WHERE revision = $expected`. Zero rows means a conflict:
-   roll back.
+1. Bump the environment version. The row lock is held until commit, so changes
+   to one environment are serialized and versions become visible in order,
+   without gaps.
+
+   ```sql
+   UPDATE environment SET version = version + 1
+   WHERE id = $1 RETURNING version;
+   ```
+
+2. Read the current definition (`before_def`), then write the flag and its
+   revision together:
+
+   ```sql
+   UPDATE flag
+   SET definition = $4, revision = revision + 1,
+       archived = COALESCE(($4::jsonb ->> 'archived')::boolean, false)
+   WHERE env_id = $1 AND key = $2 AND revision = $3;
+   ```
+
+   Zero rows means a conflict: roll back. Create runs an `INSERT` here instead,
+   and the primary key rejects an existing key. `/kill` sets `enabled` to false
+   in the stored definition and increments `revision`, without the
+   `revision = $3` condition.
 3. Insert the `flag_change` row with that version.
 4. Commit.
 
-The publisher looks for `version > published_version`. It reads the
-environment row and all its flags in one `REPEATABLE READ` transaction
-(section 03 chapter 2), so the snapshot matches one version. It uploads the
-snapshot and delta, moves the `current` pointer with a conditional write that
-fails if someone else moved it, and **only then** advances
-`published_version`. A crash at any step leaves `published_version` behind,
-so the work is redone. Re-uploading the same version is harmless. Relays
-learn of new versions from the publisher and also re-read the pointer, so a
-lost notice only delays.
+The publisher compares the pair `(epoch, version)` with
+`(published_epoch, published_version)` and acts when the first is greater. It
+reads the environment row, all its flags and the unpublished `flag_change`
+rows in one `REPEATABLE READ` transaction (section 03 chapter 2), so they
+match one version. Then:
+
+1. Upload one delta for each unpublished version of this epoch, and the
+   snapshot. Re-uploading the same version is harmless.
+2. Read the `current` pointer and its `ETag` from storage, not through the CDN.
+   Only if the new pair is greater than the one it holds, replace it on
+   condition that the `ETag` is unchanged (for the first publish, that no
+   pointer exists). If the condition fails, read again.
+3. **Only then** record the pair, never moving it backwards:
+
+   ```sql
+   UPDATE environment SET published_epoch = $2, published_version = $3
+   WHERE id = $1 AND (published_epoch, published_version) < ($2, $3);
+   ```
+
+The comparison in step 2 matters when two publishers overlap, after a failover
+or a long pause. "Unchanged since I read it" alone would let one holding
+version 42 overwrite a pointer that already says 43, which could undo a kill
+switch. A crash at any step leaves the recorded pair behind, so the work is
+redone. Relays learn of new versions from the publisher and also re-read the
+pointer, so a lost notice only delays.
 
 <a id="fig-cs-flags-propagation"></a>
 **Figure 10.11.2: a change reaching a connected SDK, with gap recovery**
@@ -308,29 +355,39 @@ sequenceDiagram
     participant A as Admin API
     participant D as Database
     participant P as Publisher
+    participant C as CDN and storage
     participant R as Relay
     participant S as SDK at version 41
     A->>D: commit change as version 42
     P->>D: read consistent snapshot
-    P->>P: upload snapshot and delta, move pointer
-    P->>D: set published_version to 42
+    P->>C: upload delta 42 and snapshot 42
+    P->>C: move pointer forward to 42
+    P->>D: record 42 as published
     P->>R: version 42 available
     R->>S: stream notice for version 42
-    S->>R: changes since 41
+    S->>C: get delta 42
     alt delta available
-        R-->>S: change 42
+        C-->>S: change 42
     else no longer retained
-        R-->>S: 410 Gone
-        S->>R: fetch full snapshot
+        C-->>S: 404 Not Found
+        S->>C: get snapshot 42
+        C-->>S: full ruleset
     end
     S->>S: swap in new ruleset atomically
 ```
 
-The SDK applies a delta only if it starts at the SDK's current version,
-builds a new immutable ruleset and swaps one reference. It accepts a ruleset
-only if its `(epoch, version)` is greater than the one it holds. The epoch is
-increased by hand after restoring the database from a backup. Without it,
-SDKs would reject the restored, lower version numbers.
+The SDK applies delta `n` only to a ruleset at version `n - 1` of the same
+epoch, builds a new immutable ruleset and swaps one reference. It accepts a
+ruleset only if its `(epoch, version)` is greater than the one it holds.
+
+After restoring the database from a backup, an operator sets `epoch` higher
+than the one in the `current` pointer before reopening writes. The backup may
+predate an earlier increase, so adding one to the restored value is not
+enough. The new pair is greater than the published one, so the publisher
+uploads a snapshot and moves the pointer without waiting for a flag change.
+Without the increase, publishers and SDKs would reject the restored, lower
+version numbers. A pointer ahead of the database is the sign of a forgotten
+increase: alert on it.
 
 What this guarantees, precisely:
 
@@ -419,11 +476,11 @@ flowchart TD
 | Failure | Behaviour |
 |---|---|
 | Database or management API down | No changes possible, including kill switches. Published snapshots keep serving. |
-| Publisher down | Changes commit but do not propagate. Alert on `version - published_version` and on its age. |
+| Publisher down | Changes commit but do not propagate. Alert when `(epoch, version)` stays ahead of the published pair, and on for how long. |
 | Relay down | SDKs reconnect with backoff and fall back to polling. |
 | CDN and relays unreachable | Running instances keep their in-memory ruleset. New ones use the ladder above. |
 | One instance silently stuck | It serves old values. SDKs report their version, and you alert on lagging instances (section 08 chapter 7). |
-| Corrupt or truncated snapshot | Verify a signature and schema before swapping. Keep the old ruleset on failure. |
+| Corrupt or truncated snapshot or delta | Verify a signature and schema before swapping. Keep the old ruleset on failure. |
 | Bad but valid change | Every instance applies it within seconds. Require approval, validate rules on write, and revert by writing a new version. |
 
 Points that are easy to miss:
@@ -488,8 +545,8 @@ archived key: old code would obey the new flag.
 
 ## Follow-ups
 
-- **"A kill switch must act within 1 second."** Keep streaming, drop the
-  pointer TTL from the path by sending the delta on the stream itself, and
+- **"A kill switch must act within 1 second."** Keep streaming, remove the
+  fetch from the path by sending the delta on the stream itself, and
   measure from commit to applied. It still cannot reach a partitioned
   instance. If stale operation is unacceptable there, the instance must
   disable the path when it has not heard from the platform recently (a
@@ -504,6 +561,23 @@ archived key: old code would obey the new flag.
 - **"Sell it to other companies."** Tenant isolation, per-tenant rate limits
   and SDK keys, and client keys treated as public.
 
+## Common Interview Questions
+
+- **Why evaluate in the application's process?** A remote call adds latency
+  and makes every request depend on the flag service. The price is staleness
+  and one evaluator per SDK language.
+- **How does a user at 5% stay included at 25%?** Hash the flag's salt with
+  the unit ID into a bucket and grow the range from the bottom.
+- **What does an instance use if the platform is down while it starts?** After
+  a bounded wait: the disk copy, then the bootstrap file, then the code
+  default.
+- **Two people edit a flag while a third kills it. What happens?** Every write
+  increments the revision, so edits built on an older one get 412.
+- **Why push notices and also poll?** The stream gives low delay, and polling
+  finds what a silently dead stream or a lost notice missed.
+- **Why can browsers not use the server SDK?** They would receive the rules
+  and targeted IDs, so they send a context and get back only values.
+
 ## Common Mistakes
 
 - Calling the flag service on every evaluation.
@@ -511,6 +585,18 @@ archived key: old code would obey the new flag.
 - Using `random()` for percentages, or one salt for every flag.
 - Saying changes are "instant" or "consistent everywhere".
 - Archiving a flag before the code that reads it is gone.
+- Letting a publisher or a restore move versions backwards, or publish nothing.
+
+## Red Flags
+
+- A design where an application request fails when the flag service is down.
+- Claiming a kill switch reaches every instance within a fixed time, including
+  disconnected ones.
+- Optimistic locking with a version column that some write path never
+  increments.
+- Shipping targeting rules or ID lists to browsers and phones.
+- Enforcing an entitlement or a security control only through a client-side
+  flag.
 
 ## Key Takeaways
 
@@ -519,6 +605,8 @@ archived key: old code would obey the new flag.
 - Versioned immutable snapshots, deltas and a push notice give seconds of
   propagation to connected instances, with polling as a backstop.
 - The guarantee is per instance and monotonic, not global.
+- Every write bumps the flag's revision, and the published pointer only moves
+  forward in `(epoch, version)`.
 - Hashing a per-flag salt with a unit ID gives stable, monotonic rollouts
   with no stored assignments.
 - Decide the fallback chain and every code default before the outage, and do
