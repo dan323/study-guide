@@ -127,7 +127,8 @@ The receipts endpoint serves the per-member detail of one message. Only that
 message's sender may call it, while still a member. For each other user who
 was a member at that `seq`, it says whether their cursors cover it as
 delivered and as read, leaving out read state for users who disabled read
-receipts.
+receipts. For a member who has since been added again, it uses the values
+saved for the membership that contains `seq`.
 
 The message store, sharded by `conversation_id`, so all three tables for
 one conversation live on one shard:
@@ -144,6 +145,8 @@ CREATE TABLE members (
   user_id         BIGINT NOT NULL,
   joined_seq      BIGINT NOT NULL,
   left_seq        BIGINT,
+  delivered_at_rejoin BIGINT,         -- cursors saved when the same user is
+  read_at_rejoin      BIGINT,         -- added again, see Membership changes
   PRIMARY KEY (conversation_id, user_id, joined_seq)
 );
 -- At most one open membership per user and conversation.
@@ -539,6 +542,18 @@ with `joined_seq <= seq` and, after leaving, `seq <= left_seq`. The upper
 bound is inclusive so that a removed user's devices receive the removal
 itself. Fan-out evaluates membership at the message's `seq`, not "now", so a
 lagging worker cannot leak messages to someone who joined later.
+
+A cursor covers everything below it, so a member who was removed, added again
+and then acknowledged a newer message would appear to have received messages
+from the earlier membership that never reached them. So before it adds a former
+member again, the server copies the user's current cursors into the previous
+membership row (`delivered_at_rejoin`, `read_at_rejoin`). The user cannot yet
+see, or acknowledge, anything from the new membership, so the values belong to
+the old one. Acknowledgments that arrive between removal and re-add still
+count. A device that syncs old messages only after the re-add leaves them
+shown as not delivered, which is the safe error. For the same reason, the
+sender's device applies a member's live cursor only to messages from that
+member's latest `joined_seq` onwards.
 
 **The serial point.** Updating `last_seq` locks one row until commit, so one
 conversation commits at most about 1 / commit time. At 5 ms that is around
