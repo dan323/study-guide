@@ -59,7 +59,9 @@ the fan-out work of everyone else. This drives the hybrid design.
 
 **Storage.** At an assumed 1 KB per post with indexes: 100 GB a day,
 about 37 TB a year, about 110 TB a year with three copies. Text has to be
-partitioned. It is not the hard part.
+partitioned. It is not the hard part. Idempotency keys, kept for 24 hours
+at an assumed 200 bytes per row with indexes, add a steady 20 GB, or 60 GB
+with three copies.
 
 **Precomputed feeds.** 400 entries at an assumed 100 bytes per entry
 (post ID and author ID) in a Redis sorted set (measure this) is 40 KB per
@@ -86,7 +88,7 @@ in JavaScript clients.
 ```json
 {
   "items": [
-    {"post_id": "0000219902325555201", "author_id": "42", "body": "hello", "like_count": 17}
+    {"post_id": "0000219902325555201", "author_id": "42", "body": "hello", "like_count": 17, "liked_by_me": false}
   ],
   "next_cursor": "0000219902325555201"
 }
@@ -122,8 +124,10 @@ CREATE TABLE idempotency_keys (
   idem_key     TEXT NOT NULL,
   request_hash TEXT NOT NULL,
   post_id      BIGINT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (author_id, idem_key)
 );
+CREATE INDEX idempotency_keys_by_age ON idempotency_keys (created_at);
 
 CREATE TABLE outbox (
   outbox_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -161,7 +165,9 @@ The key, the post and the event commit together or not at all, so no
 "pending" state is needed. A concurrent request with the same key waits
 on the unique index until the first one commits or aborts. Once
 partitioned, the key, post and outbox rows are placed by `author_id`, so
-this stays a single-shard transaction. `follows` is placed by
+this stays a single-shard transaction. A batch job deletes keys older than
+24 hours. Clients stop retrying after 1 hour. A request that reuses a key
+after it was deleted creates a second post. `follows` is placed by
 `follower_id`, with a second copy placed by `followee_id` that is updated
 asynchronously for fan-out. `likes` is placed by `(post_id, bucket)`
 (round 4).
@@ -257,7 +263,8 @@ post takes at most 100,000 / 306,000 = 0.33 s of spare capacity. The
 threshold is a tunable, not a constant.
 
 **Cost:** two code paths, a merge on every read, and about 20 extra
-list lookups per read: 70,000 x 20 = 1.4 million per second.
+list lookups per read: 70,000 x 20 = 1.4 million per second. Knowing which
+20 needs the reader's follow set on every read (deep dive 2).
 
 <a id="fig-cs-feed-hybrid"></a>
 **Figure 10.1.2: hybrid fan-out, push for ordinary authors and pull for large ones**
@@ -341,8 +348,19 @@ displayed count is the sum of the buckets, cached.
 
 **Cost:** the count is eventually consistent, and recounting a huge bucket
 is expensive, so very hot posts need batched, less frequent recounts or a
-reconciled incremental counter. "Did I like this?" is read from the like
-row on its primary, so the user's own action shows at once.
+reconciled incremental counter.
+
+"Did I like this?" must not go to the primaries: 70,000 pages per second x
+20 posts is 1.4 million point lookups per second at peak. Send them to
+replicas of the like shards, batched by shard for each page. They are still
+1.4 million lookups, so size the replicas for it. So that the user's own
+action shows at once, a like or unlike also writes its new state to
+`mylikes:{user_id}` in the feed store, a hash from post ID to liked or not
+that expires 10 minutes after the last write. It is written after the commit
+and before the response, and overrides what a replica says, at the cost of
+one more lookup per page. It is best
+effort: if the key is lost or a replica lags longer than that, the button
+can briefly show the old state.
 
 The follower list of a large account is also one enormous partition
 (section 03 chapter 10, wide partitions). Store it as
@@ -368,18 +386,22 @@ sorted set twice leaves one entry.
 ```mermaid
 sequenceDiagram
     participant Relay as Outbox relay
+    participant Events as Post event log
     participant Planner
-    participant Log as Chunk job log
+    participant Jobs as Chunk job log
     participant Worker
     participant Feed as Feed store
-    Relay->>Planner: post_created
-    Planner->>Log: one job per up to 1000 followers
-    Log-->>Planner: all jobs acknowledged
-    Planner->>Planner: commit offset
-    Log->>Worker: chunk job
+    Relay->>Events: post_created
+    Events-->>Relay: acknowledged
+    Relay->>Relay: set published_at
+    Events->>Planner: post_created
+    Planner->>Jobs: one job per up to 1000 followers
+    Jobs-->>Planner: all jobs acknowledged
+    Planner->>Events: commit offset
+    Jobs->>Worker: chunk job
     Worker->>Feed: guarded insert per follower
     Feed-->>Worker: ok
-    Worker->>Log: commit offset
+    Worker->>Jobs: commit offset
 ```
 
 **The partial feed trap.** If a user's key has been evicted, a blind
@@ -407,6 +429,10 @@ is building (0) or ready (1). To rebuild:
 4. `ZADD tl:{user_id} XX 1 S`. `XX` means an evicted key is not
    recreated as an empty "ready" feed.
 
+A key gets no expiry by itself. Run `EXPIRE tl:{user_id} 2592000` (30 days)
+right after step 2 and again on each timeline read. Fan-out inserts do not
+refresh it, so the 30 days count from the owner's last visit.
+
 While the marker is absent or 0, reads are served by the pull query. If
 the builder dies, the claim expires and another request rebuilds. An
 expired claim can let two builders overlap, which is harmless because all
@@ -433,11 +459,15 @@ flowchart TD
     Req[Timeline request with cursor] --> A[Range query on own feed key]
     Req --> B[Recent posts of followed large authors<br/>from process memory]
     Req --> Own[Reader's own recent posts<br/>from own-posts key]
+    Req --> F[Reader's follow set<br/>from cache, database on a miss]
+    F -->|"which large authors"| B
     A --> M[Merge by post ID and remove duplicates]
     B --> M
     Own --> M
     M --> H[Hydrate from post cache or author shard<br/>drop deleted and unfollowed]
-    H --> Page[Return page and next cursor]
+    F -->|"who is still followed"| H
+    H --> L[Add like counts and the reader's like state]
+    L --> Page[Return page and next cursor]
 ```
 
 The range query is `ZRANGE tl:{user_id} <cursor_ms> (1 BYSCORE REV LIMIT
@@ -453,11 +483,34 @@ is rare.
 every timeline request would put 70,000 reads per second on the primaries,
 20 times the peak post rate. Instead, after the commit and before it
 answers, the post service adds the post to `own:{author_id}`, a small
-sorted set in the feed store that expires 10 minutes after the last post.
-An idempotent retry adds it again. The read path merges this key with the
+sorted set in the feed store with the same score and member as a feed. Each
+write also keeps only the newest 50 entries
+(`ZREMRANGEBYRANK own:{author_id} 0 -51`) and sets the key to expire in 10
+minutes. An idempotent retry adds the post again. The read path merges this key with the
 others, at the cost of one more evenly spread lookup per request. The
 guarantee is not absolute: if the feed store loses the key, or fan-out lags
-by more than 10 minutes, the author can briefly miss their own post.
+by more than 10 minutes or by more than 50 of the author's own posts, the
+author can briefly miss their own post.
+
+**The follow set** says which large authors to pull and which feed entries
+to drop. Reading `follows` for it on every request would be 70,000 queries
+per second at peak, about 200 rows each. Cache it as a set,
+`following:{user_id}`, in the feed store, expiring 1 day after it is loaded.
+With 200M daily users that is about one miss per user per day, 2,300 per
+second on average and about 7,000 at peak. At 8 bytes per ID it is about
+320 GB before overhead. The set is never empty, because users follow
+themselves.
+
+- *Miss*: write a short-lived fill token for the reader, read `follows` from
+  the primary of the reader's shard, and store the set only if the token is
+  still there (one script).
+- *Follow or unfollow*: after the commit, delete both the set and the token,
+  so a fill that read the old rows cannot store them. The consumer that
+  updates the by-followee copy deletes them again, in case the service
+  crashed in between.
+
+A feed store failover can lose such a deletion, and the old set then lasts
+until it expires.
 
 **Accounts that cross the threshold** are where hybrids lose posts:
 
