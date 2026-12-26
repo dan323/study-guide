@@ -33,8 +33,8 @@ The words *timeline* and *feed* mean the same thing below.
 
 ## Estimation
 
-Assumed: 500 million registered accounts, 200 million daily active users
-(DAU), peak 3 times average.
+Assumed: 500 million registered accounts, 300 million active in the last
+30 days, 200 million daily active users (DAU), peak 3 times average.
 
 **Posts and reads**
 
@@ -61,10 +61,12 @@ the fan-out work of everyone else. This drives the hybrid design.
 about 37 TB a year, about 110 TB a year with three copies. Text has to be
 partitioned. It is not the hard part.
 
-**Precomputed feeds.** 400 entries per DAU at an assumed 100 bytes per
-entry in a Redis sorted set (measure this) is 40 KB per user. 200M x
-40 KB = 8 TB, or 16 TB with one replica. That is why each feed is capped
-and holds IDs, not post bodies.
+**Precomputed feeds.** 400 entries at an assumed 100 bytes per entry
+(post ID and author ID) in a Redis sorted set (measure this) is 40 KB per
+user. A feed is kept for 30 days after its owner's last visit, so size for
+the 30-day active users, not for DAU: 300M x 40 KB = 12 TB, or 24 TB with
+one replica. That is why each feed is capped and holds IDs, not post
+bodies.
 
 ## API and data model
 
@@ -75,6 +77,7 @@ GET    /v1/timeline?cursor={post_id}&limit=20
 PUT    /v1/users/{user_id}/following/{followee_id}
 DELETE /v1/users/{user_id}/following/{followee_id}
 PUT    /v1/posts/{post_id}/likes/{user_id}
+DELETE /v1/posts/{post_id}/likes/{user_id}
 ```
 
 A timeline page. IDs are strings because 64-bit integers lose precision
@@ -124,6 +127,7 @@ CREATE TABLE idempotency_keys (
 
 CREATE TABLE outbox (
   outbox_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  author_id    BIGINT NOT NULL,
   post_id      BIGINT NOT NULL,
   event_type   TEXT NOT NULL,
   published_at TIMESTAMPTZ
@@ -131,8 +135,9 @@ CREATE TABLE outbox (
 
 CREATE TABLE likes (
   post_id BIGINT NOT NULL,
+  bucket  SMALLINT NOT NULL CHECK (bucket BETWEEN 0 AND 15),
   user_id BIGINT NOT NULL,
-  PRIMARY KEY (post_id, user_id)
+  PRIMARY KEY (post_id, bucket, user_id)
 );
 ```
 
@@ -147,7 +152,8 @@ ON CONFLICT (author_id, idem_key) DO NOTHING;
 -- If zero rows were inserted: ROLLBACK, read the stored row, and return its
 -- post_id (or 422 if request_hash differs). Otherwise continue.
 INSERT INTO posts (post_id, author_id, body) VALUES ($4, $1, $5);
-INSERT INTO outbox (post_id, event_type) VALUES ($4, 'post_created');
+INSERT INTO outbox (author_id, post_id, event_type)
+VALUES ($1, $4, 'post_created');
 COMMIT;
 ```
 
@@ -157,7 +163,22 @@ on the unique index until the first one commits or aborts. Once
 partitioned, the key, post and outbox rows are placed by `author_id`, so
 this stays a single-shard transaction. `follows` is placed by
 `follower_id`, with a second copy placed by `followee_id` that is updated
-asynchronously for fan-out. `likes` is placed by `post_id`.
+asynchronously for fan-out. `likes` is placed by `(post_id, bucket)`
+(round 4).
+
+A delete is also one transaction on the author's shard. `$1` is the post ID
+and `$2` the authenticated author.
+
+```sql
+BEGIN;
+UPDATE posts SET deleted_at = now()
+WHERE post_id = $1 AND author_id = $2 AND deleted_at IS NULL;
+-- If zero rows were updated: ROLLBACK. If the post is this author's and is
+-- already deleted, report success and write the cache tombstone again.
+INSERT INTO outbox (author_id, post_id, event_type)
+VALUES ($2, $1, 'post_deleted');
+COMMIT;
+```
 
 ## Baseline design
 
@@ -204,12 +225,15 @@ into a precomputed feed for each follower. A read becomes one range query
 on one key: 70,000 per second instead of 14 million.
 
 Each feed is a Redis sorted set (section 03 chapter 7), `tl:{user_id}`,
-with the post's millisecond timestamp as score and the ID, zero-padded to
-19 digits, as member. The full 64-bit ID cannot be the score: scores are
-doubles and lose integer precision above 2^53. Equal scores sort by
-member, so padded IDs keep ID order.
+with the post's millisecond timestamp as score and
+`<post_id>:<author_id>` as member, the post ID zero-padded to 19 digits.
+The full 64-bit ID cannot be the score: scores are doubles and lose integer
+precision above 2^53. Equal scores sort by member, and the fixed-width
+prefix keeps ID order. The author ID is there because posts are sharded by
+author: a `post_id` alone does not say which shard holds the row, and
+loading it would mean asking every shard.
 
-**Cost:** 694,000 inserts per second at peak, 16 TB of memory, feeds that
+**Cost:** 694,000 inserts per second at peak, 24 TB of memory, feeds that
 lag behind posts, and a pipeline that can fail.
 
 ### Round 2: large accounts
@@ -246,11 +270,13 @@ flowchart TD
     K --> Planner[Fan-out planner]
     Planner -->|"ordinary author"| Jobs[Chunk job log]
     Planner -->|"large author"| AL[(Recent posts<br/>per large author)]
+    Planner -->|"large author"| CL[Large-author change log]
     Jobs --> Workers[Fan-out workers]
     Graph[(Followers by followee)] --> Workers
     Workers --> TL[(Precomputed feeds)]
     TS[Timeline service] --> TL
-    TS --> AL
+    CL -->|"every change to every server"| TS
+    AL -->|"snapshot at startup"| TS
     TS --> PC[(Post cache)]
     PC --> P
 ```
@@ -265,17 +291,38 @@ not help (section 01 chapter 8, hot spots beyond key distribution).
 
 **Fix: keep the large-author lists in every timeline server's memory.**
 The set is small: 10,000 authors x 50 IDs x an assumed 50 bytes = 25 MB.
-Each server refreshes it once a second, with one refresh in flight at a
-time (single-flight, section 05 chapter 4). With 100 servers, each list
-is read about 100 times a second at the source, however many users ask.
+Polling would not be small: 100 servers re-reading 10,000 lists once a
+second is 1 million list reads and 2.5 GB per second, mostly of unchanged
+data, and it grows with each server. So send only the changes. The planner
+updates the stored list and then appends the change (post added or removed)
+to a change log that every server consumes in full. Large accounts post
+100,000 times a day, about 3.5 per second at peak, so 100 servers receive
+about 350 messages per second in total, plus deletes.
 
-Post bodies have the same shape: a viral post is in many pages at once. A
-small in-process cache with a short TTL in front of the shared post cache
-absorbs it.
+A starting server notes the log position, loads the 25 MB snapshot, then
+applies changes from that position. Applying a change twice is harmless,
+and a deleted ID that slips back in is dropped at hydration. A server whose
+consumer falls too far behind takes itself out of service.
 
-**Cost:** up to about 1 s of extra staleness for large-account posts, and
-a delete stays visible until the cached copy expires. Keep the TTL within
-the delete requirement.
+Post bodies have the same hot-key shape: a viral post is in many pages at
+once. A small in-process cache with a short TTL in front of the shared post
+cache absorbs it.
+
+**Cost:** a change log that every server must keep up with, its delivery
+lag as extra staleness for large-account posts, and a delete stays visible
+until the in-process copy expires. Keep that TTL within the delete
+requirement.
+
+**The shared post cache must learn about deletes.** After the delete
+commits, the post service overwrites the cache entry with a tombstone, and
+a consumer of the `post_deleted` event writes it again in case the service
+crashed in between. Cache fills use `SET ... NX`, so a reader that loaded
+the row just before the delete cannot overwrite the tombstone. Keep the
+tombstone (say 1 hour) much longer than any in-flight fill or replica lag.
+Entries also expire after a few minutes, which bounds the damage if an
+invalidation is lost. The post service writes each new post into the cache,
+and a miss reads a replica of the author's shard, asking the primary if the
+replica does not have the row yet.
 
 ### Round 4: writes pile onto one post
 
@@ -283,12 +330,14 @@ A viral post may receive an assumed 20,000 likes per second. One counter
 row would serialize all of them on a row lock.
 
 **Fix:** record each like as a row keyed by `(post_id, user_id)`, so a
-repeated like inserts nothing (an unlike deletes the row). Partition by `(post_id, bucket)` where the
-bucket is derived from `user_id`, which spreads one post's likes over
-several shards and still sends a retry to the same place. A consumer of
-the table's change stream recomputes the count of each changed bucket and stores it as an absolute
-value, so replays are harmless. The displayed count is the sum of the
-buckets, cached.
+repeated like inserts nothing (an unlike deletes the row). Partition by
+`(post_id, bucket)`, where `bucket` is a hash of `user_id` modulo 16. That
+spreads one post's likes over several shards and still sends a retry or an
+unlike to the same place. The primary key prevents duplicates only while
+this mapping is fixed, so changing the bucket count needs a migration. A
+consumer of the table's change stream recomputes the count of each changed
+bucket and stores it as an absolute value, so replays are harmless. The
+displayed count is the sum of the buckets, cached.
 
 **Cost:** the count is eventually consistent, and recounting a huge bucket
 is expensive, so very hot posts need batched, less frequent recounts or a
@@ -304,9 +353,11 @@ The follower list of a large account is also one enormous partition
 ### 1. A fan-out pipeline that survives crashes
 
 The outbox (section 02 chapter 5) gets events to the log at least once. A
-planner reads each post event and, for an ordinary author, emits one job
-per 1,000 followers, about 700 jobs per second at peak (694,000 / 1,000).
-It commits its offset only after the log has acknowledged every job. A
+planner reads each post event and, for a new post by an ordinary author,
+emits one job per 1,000 followers or part of 1,000. Jobs are not shared
+between posts, so even a post with 200 followers costs one: at peak at
+least 3,500 jobs per second, and at most about 4,200 (3,500 plus
+694,000 / 1,000). It commits its offset only after the log has acknowledged every job. A
 worker commits only after all its inserts succeed. A crash in either
 place redoes work, which is safe because adding the same member to a
 sorted set twice leaves one entry.
@@ -322,7 +373,7 @@ sequenceDiagram
     participant Worker
     participant Feed as Feed store
     Relay->>Planner: post_created
-    Planner->>Log: one job per 1000 followers
+    Planner->>Log: one job per up to 1000 followers
     Log-->>Planner: all jobs acknowledged
     Planner->>Planner: commit offset
     Log->>Worker: chunk job
@@ -336,7 +387,8 @@ sequenceDiagram
 insert, from fan-out and from rebuild, is guarded by a marker member `S`:
 
 ```lua
--- KEYS[1] = tl:{user_id}, ARGV[1] = created_ms, ARGV[2] = padded post_id
+-- KEYS[1] = tl:{user_id}, ARGV[1] = created_ms
+-- ARGV[2] = "<padded post_id>:<author_id>"
 if redis.call('ZSCORE', KEYS[1], 'S') then
   redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
   redis.call('ZREMRANGEBYRANK', KEYS[1], 1, -401)
@@ -380,27 +432,39 @@ them, and the next visit rebuilds it.
 flowchart TD
     Req[Timeline request with cursor] --> A[Range query on own feed key]
     Req --> B[Recent posts of followed large authors<br/>from process memory]
-    Req --> Own[Reader's own recent posts<br/>from the author shard primary]
+    Req --> Own[Reader's own recent posts<br/>from own-posts key]
     A --> M[Merge by post ID and remove duplicates]
     B --> M
     Own --> M
-    M --> H[Hydrate from post cache<br/>drop deleted and unfollowed]
+    M --> H[Hydrate from post cache or author shard<br/>drop deleted and unfollowed]
     H --> Page[Return page and next cursor]
 ```
 
-The range query is `ZRANGE tl:{user_id} <cursor_ms> -inf BYSCORE REV LIMIT
-0 40`. The bound is inclusive, so discard IDs at or above the cursor, and
-over-fetch so filtering still leaves 20. If it does not, fetch the next
-batch. Reading the reader's own posts from the primary gives
-read-your-writes without waiting for fan-out. Past 400 entries, or past
-the 50 IDs cached per large author, fall back to querying author shards,
-which is slower and acceptable because it is rare.
+The range query is `ZRANGE tl:{user_id} <cursor_ms> (1 BYSCORE REV LIMIT
+0 40`, with `+inf` as `<cursor_ms>` on the first page. The lower bound `(1`
+means "above 1", which keeps the marker `S` (score 0 or 1) out of the
+page. The upper bound is inclusive, so discard IDs at or above the cursor,
+and over-fetch so filtering still leaves 20. If it does not, fetch the next
+batch. Past 400 entries, or past the 50 IDs cached per large author, fall
+back to querying author shards, which is slower and acceptable because it
+is rare.
+
+**Read-your-writes** must not wait for fan-out. Asking the post primary on
+every timeline request would put 70,000 reads per second on the primaries,
+20 times the peak post rate. Instead, after the commit and before it
+answers, the post service adds the post to `own:{author_id}`, a small
+sorted set in the feed store that expires 10 minutes after the last post.
+An idempotent retry adds it again. The read path merges this key with the
+others, at the cost of one more evenly spread lookup per request. The
+guarantee is not absolute: if the feed store loses the key, or fan-out lags
+by more than 10 minutes, the author can briefly miss their own post.
 
 **Accounts that cross the threshold** are where hybrids lose posts:
 
-- *Promotion* (becomes large): add the author to the set of large authors
-  and let every timeline server load it *before* the planner stops
-  pushing. Overlap is removed by de-duplication.
+- *Promotion* (becomes large): first have the planner maintain the
+  author's recent list while still pushing, and announce the author on the
+  change log. Stop pushing only after every serving timeline server has
+  loaded the list. Overlap is removed by de-duplication.
 - *Demotion*: posts made while large were never pushed. Resume pushing,
   but keep pulling the author until those posts age out, say 7 days.
   Older ones can then disappear from the fast path, so backfill them if
@@ -416,9 +480,9 @@ which is slower and acceptable because it is rare.
 | Outbox relay or event log | Posts are stored but do not spread | The outbox accumulates and is replayed. Alert on the age of the oldest unpublished row |
 | Fan-out workers | Feeds go stale, nothing errors | Alert on consumer lag in seconds. Scale out up to the partition count. Separate queues so bulk work cannot delay fresh posts |
 | Feed store shard | Those users have no feed | Fail over to a replica. Rebuilds are rate-limited, and excess requests get a shorter pull-based page |
-| Feed store failover | Recent inserts can be silently lost (asynchronous replication) | Rewind the job log by a few minutes and replay. Inserts are idempotent |
-| Post cache | Hydration load hits the database | Single-flight and load shedding (section 05 chapter 7) |
-| Large-author refresh | Lists go stale | Serve the last copy, alert on its age |
+| Feed store failover | Recent inserts and large-author list updates can be silently lost (asynchronous replication) | Rewind the post event log and the job log by a few minutes and replay. Both kinds of write are idempotent |
+| Post cache | Hydration load hits the database | Single-flight (section 05 chapter 4) and load shedding |
+| Large-author change log | Lists in memory go stale | Alert on consumer lag. If the log itself is down, serve the last copy and alert on its age |
 
 The replay only repairs a failover if the log retains the jobs and the
 lost window is shorter than the rewind.
@@ -450,6 +514,23 @@ lost window is shorter than the rewind.
 - **A 1 second freshness target.** Lower the threshold, shorten cache
   TTLs, and reserve more spare fan-out capacity, all of which cost money.
 
+## Common Interview Questions
+
+- **Push or pull?** Per author: push for ordinary accounts, pull for large
+  ones, because one large post creates a burst that spare fan-out capacity
+  cannot absorb in time.
+- **What is stored in a feed?** Post ID and author ID, capped at 400 and
+  scored by timestamp. The author ID routes hydration to the right shard.
+- **How does an author see their own post at once?** A short-lived
+  own-posts key written before the request returns and merged on read.
+- **A fan-out worker crashes halfway. What happens?** The job is not
+  committed, so it runs again, and repeating a sorted set insert is
+  harmless. Followers see the post late, not twice.
+- **How does a delete take effect?** The row is marked, the cache entry
+  becomes a tombstone, and hydration drops the ID. Feeds are not rewritten.
+- **How do you count likes on a viral post?** One row per like, spread over
+  buckets by user, with an eventually consistent sum of bucket counts.
+
 ## Common Mistakes
 
 - Choosing push or pull for the whole system instead of per author.
@@ -461,6 +542,15 @@ lost window is shorter than the rewind.
 - Storing 64-bit IDs as sorted set scores.
 - Relying on event order to make deletes work.
 - Forgetting what happens when an account crosses the threshold.
+
+## Red Flags
+
+- Feed entries that cannot be routed to a shard without asking all of them.
+- A primary database query on every timeline request.
+- Sizing feed memory by DAU while keeping feeds far longer than a day.
+- Caching posts without saying how a delete reaches the cache.
+- Promising exactly-once or ordered fan-out instead of tolerating replays
+  and filtering on read.
 
 ## Key Takeaways
 
