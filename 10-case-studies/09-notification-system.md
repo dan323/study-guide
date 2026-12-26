@@ -573,6 +573,17 @@ complaint rates, and breaker state.
 - **Buy a hosted notification platform.** Often the right answer. Build when
   volume pricing, data residency or custom priority rules justify operating it.
 
+## Common Interview Questions
+
+- Why does an API call return 202, and what can a producer learn afterwards?
+- How do you stop a retried request or a redelivered queue message from sending
+  twice? Which duplicate can you not prevent?
+- Why are separate priority queues not enough to protect login codes?
+- A provider call times out. Do you resend a login code? A promotion?
+- A user opts out, or enters quiet hours, while their message is queued. What
+  happens?
+- A producer cancels while a worker is sending. What can you still promise?
+
 ## Staff-level Follow-ups
 
 - **Login codes must survive a provider outage.** Two SMS providers both
@@ -591,17 +602,6 @@ complaint rates, and breaker state.
   pushes out of order, so put a sequence or timestamp in the payload.
 - **Multiple regions.** Give each user a home region that owns their rows.
   Failover needs a rule for in-flight sends, which are unknown.
-
-## Common Interview Questions
-
-- Why does an API call return 202, and what can a producer learn afterwards?
-- How do you stop a retried request or a redelivered queue message from sending
-  twice? Which duplicate can you not prevent?
-- Why are separate priority queues not enough to protect login codes?
-- A provider call times out. Do you resend a login code? A promotion?
-- A user opts out, or enters quiet hours, while their message is queued. What
-  happens?
-- A producer cancels while a worker is sending. What can you still promise?
 
 ## Common Mistakes
 
