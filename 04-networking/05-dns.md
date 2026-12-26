@@ -173,12 +173,13 @@ Concrete failure modes worth knowing precisely:
 
 DNS-based failover is a reasonable first layer for steering traffic away
 from a failed region or data center, but because clients can't be relied
-on to react even as fast as the record's TTL and has no per-request health awareness, relying on
-it as the *sole* failover mechanism for anything requiring fast,
-reliable failure recovery is a mistake — pair it with connection-level
-health-checked load balancing (chapter 7 of this section) for the actual
-fast-reacting failover behavior, and treat DNS-level changes as a coarser,
-slower-acting traffic-steering layer on top.
+on to react even as fast as the record's TTL, and DNS has no per-request
+health awareness, relying on it as the *sole* failover mechanism for
+anything requiring fast, reliable failure recovery is a mistake — pair it
+with connection-level health-checked load balancing (chapter 7 of this
+section) for the actual fast-reacting failover behavior, and treat
+DNS-level changes as a coarser, slower-acting traffic-steering layer on
+top.
 
 ## Common Interview Questions
 
