@@ -477,7 +477,9 @@ trip, the app names the trip's home region on every location ping, and a gateway
 in any other region also forwards the ping there. The home region writes it to
 `driver:pos:{driver_id}`, so the trip response reads the same key wherever the
 driver is. A forwarded ping does not enter the home region's geo index. If the link between
-the regions fails, the position shown goes stale until it recovers.
+the regions fails, the key expires after 15 s and the trip response has no
+position until the link recovers. The app keeps showing the last one it
+received, marked as out of date.
 
 The hard case is a driver who ends a trip in another region. The trip stays
 homed where it began. The authority to claim the driver must be in at most one
