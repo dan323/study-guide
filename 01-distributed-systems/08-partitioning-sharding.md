@@ -124,8 +124,9 @@ flowchart TD
 ```
 
 Adding a new node inserts it at one position on the ring; only the keys
-that fall between the new node's position and the previous node clockwise
-from it need to move — everything else on the ring is unaffected. Removing
+that fall between the previous node (counter-clockwise) and the new node's
+position need to move, from the next node clockwise to the new one —
+everything else on the ring is unaffected. Removing
 a node similarly only affects the keys that were assigned to it, which
 now fall to the next node clockwise. This bounds data movement to roughly
 `1/N` of the dataset per node added or removed, instead of "almost

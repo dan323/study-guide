@@ -78,8 +78,8 @@ Each message within a partition has a monotonically increasing **offset**
 time and never changed thereafter. A consumer's entire "where am I in this
 stream" state is just an offset per partition it's reading — nothing more.
 
-Consumers periodically **commit** their current offset (recording, "I have
-successfully processed everything up to and including this position") to
+Consumers periodically **commit** their current offset (the offset of the
+*next* message to read — the last successfully processed offset plus one) to
 a durable location — historically ZooKeeper, in modern Kafka a special
 internal Kafka topic (`__consumer_offsets`) itself, meaning offset
 tracking piggybacks on the exact same durable, replicated log mechanism
@@ -112,8 +112,8 @@ sequenceDiagram
     participant C as Consumer
 
     B->>C: deliver message at offset 42
-    Note over C: Option A: commit offset 42 first, then process<br/>-> if crash during processing, message is LOST<br/>(broker thinks it's handled)
-    Note over C: Option B: process first, then commit offset 42<br/>-> if crash after processing but before commit,<br/>message is REDELIVERED (must be idempotent)
+    Note over C: Option A: commit offset 43 first, then process<br/>-> if crash during processing, message is LOST<br/>(broker thinks it's handled)
+    Note over C: Option B: process first, then commit offset 43<br/>-> if crash after processing but before commit,<br/>message is REDELIVERED (must be idempotent)
 ```
 
 ### Consumer groups and rebalancing
@@ -175,7 +175,10 @@ cost by only reassigning the specific partitions that actually need to
 move, letting unaffected consumers keep processing throughout — this is
 the kind of operational detail a Staff Engineer who has actually operated
 Kafka at scale is expected to know, versus one who has only read the
-conceptual model.
+conceptual model. Kafka 4.0 also made a new consumer group protocol
+(KIP-848) generally available: the broker's group coordinator computes
+assignments and applies them incrementally, with no group-wide pause.
+Consumers opt in with `group.protocol=consumer`.
 
 A subtle and consequential failure mode: if a consumer takes too long to
 process a batch of messages (longer than the configured `max.poll.interval`
@@ -193,8 +196,9 @@ rebalance).
 Each partition is replicated across multiple brokers for durability
 (directly, this is section 01 chapter 7's single-leader replication,
 applied per-partition): one broker is the partition's **leader** and
-handles all reads and writes for it; the rest are **followers** that
-replicate the leader's log.
+handles all writes and, by default, all reads for it (since Kafka 2.4,
+consumers can be configured to fetch from a nearby follower, KIP-392); the
+rest are **followers** that replicate the leader's log.
 
 The **in-sync replica set (ISR)** is the set of replicas (including the
 leader) that are currently caught up closely enough with the leader to be
@@ -219,23 +223,27 @@ durability purposes — a detail worth surfacing explicitly, since it's a
 common source of "we had acks=all configured and still lost data" incidents
 when the ISR had silently shrunk before a leader failure.
 
+The fix is `min.insync.replicas`, which defaults to 1. A common setup is
+replication factor 3, `min.insync.replicas=2`, `acks=all`, and
+`unclean.leader.election.enable=false` (the default): when fewer than two
+replicas are in sync, writes are rejected with an error instead of being
+accepted by a lone leader, and an out-of-sync replica is never promoted.
+
 ### Controller election and metadata
 
-One broker in the cluster acts as the **controller**, responsible for
+One node in the cluster acts as the active **controller**, responsible for
 detecting broker failures, electing new partition leaders when the current
 leader fails, and propagating metadata changes to the rest of the cluster.
-Historically, controller election itself was coordinated through ZooKeeper
-(using ZooKeeper's own consensus mechanism, conceptually the same family of
-protocols as section 01 chapter 6's Raft/Paxos, specifically ZooKeeper's
-own Zab protocol); modern Kafka deployments increasingly replace this with
-KRaft, an internal Raft-based (chapter 6, section 01, directly) consensus
-mechanism, removing the ZooKeeper dependency entirely and having Kafka
-brokers themselves run the consensus protocol that decides cluster
-metadata and controller leadership. This is a clean, concrete real-world
-example of exactly the consensus mechanics from chapter 6 being applied to
-solve the "who's in charge of cluster metadata" problem — worth being able
-to name explicitly if a Staff interview asks how Kafka avoids needing an
-external coordination service.
+Historically, controller election was coordinated through ZooKeeper (using
+ZooKeeper's own Zab protocol, in the same family as section 01 chapter 6's
+Raft/Paxos). Kafka 4.0 removed ZooKeeper entirely: a quorum of controller
+nodes now runs **KRaft**, an internal Raft-based (chapter 6, section 01,
+directly) consensus mechanism that holds the cluster metadata and decides
+controller leadership. This is a clean, concrete real-world example of
+exactly the consensus mechanics from chapter 6 being applied to solve the
+"who's in charge of cluster metadata" problem — worth being able to name
+explicitly if a Staff interview asks how Kafka avoids needing an external
+coordination service.
 
 ## Tradeoffs
 
@@ -319,7 +327,8 @@ you'd handle a future increase, rather than guessing high upfront.
   operational cost that incremental cooperative rebalancing reduces.
 - Replication durability is governed by `acks` and the in-sync replica
   set; `acks=all` only provides its full guarantee while the ISR contains
-  more than just the leader.
+  more than just the leader, which `min.insync.replicas=2` (with replication
+  factor 3) enforces by rejecting writes otherwise.
 - Kafka's move to KRaft is a direct, real-world application of the Raft
   consensus mechanics from section 01 to eliminate an external
   coordination dependency.

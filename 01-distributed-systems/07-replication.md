@@ -65,9 +65,14 @@ asynchronous replication**:
   writes are lost — permanently, because the client already believes they
   succeeded.
 - **Semi-synchronous** (the common real-world compromise): one follower is
-  synchronous (guaranteeing at least one durable, up-to-date copy exists at
-  all times), the rest are asynchronous (avoiding the cost of waiting on
-  every replica).
+  synchronous (so while that follower is healthy, a second durable,
+  up-to-date copy exists), the rest are asynchronous (avoiding the cost of
+  waiting on every replica). If the synchronous follower is lost, the system
+  must block writes, make another follower synchronous, or degrade to
+  asynchronous. MySQL's semisynchronous replication degrades after
+  `rpl_semi_sync_source_timeout` (10 seconds by default) with no
+  acknowledgment, and writes confirmed while degraded can be lost on
+  failover.
 
 **Failover.** When the leader dies, the system must detect the failure
 (chapter 3's undecidable "dead or slow" problem, mitigated but never fully
@@ -140,7 +145,9 @@ persistent status), and reads similarly query multiple replicas. Correctness
 is provided by **quorums**: a write is considered successful once W
 replicas acknowledge it, and a read queries R replicas and uses the most
 recent version among their responses, with R + W > N guaranteeing overlap
-(exactly the quorum mathematics introduced in chapter 6).
+(exactly the quorum mathematics introduced in chapter 6). Overlap alone is
+not linearizability: sloppy quorums, concurrent writes, and partially failed
+writes can still produce stale or inconsistent reads.
 
 <a id="fig-leaderless-quorum-write"></a>
 **Figure 1.7.3: a leaderless write succeeding once W=2 of 3 nodes acknowledge**
@@ -189,7 +196,7 @@ application-level merge, CRDTs).
 
 | Decision | Gains | Costs |
 |---|---|---|
-| Synchronous replication to at least one follower | No data loss on leader failover | Added write latency (one round trip) |
+| Synchronous replication to at least one follower | No data loss on failover to that follower, provided replication has not fallen back to async | Added write latency (one round trip) |
 | Fully asynchronous replication | Lowest write latency | Risk of data loss on leader crash before replication catches up |
 | Multi-leader / leaderless | Low write latency across regions, higher availability | Must design and test conflict resolution; without it, silent data loss or corruption is likely |
 | Last-write-wins conflict resolution | Simple to implement | Silently discards a concurrent write with no record it happened; vulnerable to clock skew |

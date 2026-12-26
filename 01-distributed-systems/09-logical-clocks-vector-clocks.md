@@ -88,7 +88,8 @@ physical clocks:
 
 - Each process maintains a counter, initialized to 0.
 - Before executing any local event, a process increments its counter.
-- When sending a message, a process includes its current counter value.
+- Sending a message is itself an event: a process increments its counter,
+  then includes the new value in the message.
 - When receiving a message with counter value `t`, a process sets its own
   counter to `max(local_counter, t) + 1` before processing the message.
 
@@ -101,14 +102,16 @@ sequenceDiagram
     participant P2 as Process 2
 
     Note over P1: counter = 1 (local event)
-    P1->>P2: message, counter=1
+    Note over P1: send: counter = 2
+    P1->>P2: message, counter=2
     Note over P2: counter starts at 0
-    Note over P2: on receive: max(0,1)+1 = 2
-    Note over P2: counter = 2
-    Note over P2: counter = 3 (local event)
-    P2->>P1: message, counter=3
-    Note over P1: on receive: max(1,3)+1 = 4
-    Note over P1: counter = 4
+    Note over P2: on receive: max(0,2)+1 = 3
+    Note over P2: counter = 3
+    Note over P2: counter = 4 (local event)
+    Note over P2: send: counter = 5
+    P2->>P1: message, counter=5
+    Note over P1: on receive: max(2,5)+1 = 6
+    Note over P1: counter = 6
 ```
 
 Lamport clocks guarantee: **if A → B, then Lamport(A) < Lamport(B).** This
@@ -135,7 +138,8 @@ collapsing everything into one shared integer:
   the system, all initialized to 0.
 - Before executing a local event, a process increments *its own* entry in
   its vector.
-- When sending a message, a process includes its entire current vector.
+- Sending a message is itself an event: a process increments its own entry,
+  then includes its entire vector in the message.
 - When receiving a message with vector `V_msg`, a process sets its own
   vector to the element-wise maximum of its current vector and `V_msg`,
   then increments its own entry.
@@ -150,8 +154,9 @@ sequenceDiagram
     participant P3 as Process 3
 
     Note over P1: [1,0,0] (local event)
-    P1->>P2: message, vector=[1,0,0]
-    Note over P2: receive: elementwise max([0,0,0],[1,0,0]) = [1,0,0]<br/>then increment own entry: [1,1,0]
+    Note over P1: send: [2,0,0]
+    P1->>P2: message, vector=[2,0,0]
+    Note over P2: receive: elementwise max([0,0,0],[2,0,0]) = [2,0,0]<br/>then increment own entry: [2,1,0]
     Note over P3: [0,0,1] (local event, unrelated)
     Note over P1,P3: P1's event [1,0,0] and P3's event [0,0,1]<br/>are concurrent - neither vector<br/>dominates the other
 ```

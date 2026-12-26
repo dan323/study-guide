@@ -166,6 +166,11 @@ read is allowed to return a possibly-stale local value), which means "is
 this database CP or AP" is often the wrong question; the right question is
 "how is *this specific operation* configured, and what does that imply?"
 
+One caveat on the quorum row: R+W>N only guarantees that read and write
+quorums overlap. By itself it does not give the linearizability that CAP's
+"C" means — sloppy quorums, concurrent writes, and partially failed writes
+can all still produce stale or inconsistent reads.
+
 ### Why this matters for interview-style reasoning
 
 A very common Staff-level prompt is some variant of "design a system that

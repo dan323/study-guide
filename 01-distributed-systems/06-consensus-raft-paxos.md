@@ -54,7 +54,8 @@ guarantee:
   can't have consensus land on a value nobody suggested).
 - **Termination** — every correct node eventually decides (liveness).
 
-Chapter 3 already told you the punchline: FLP proves you cannot guarantee
+Chapter 3 already told you the punchline: FLP proves a deterministic
+protocol cannot guarantee
 all of agreement, validity, and termination in a purely asynchronous
 system if even one node can crash. Every real consensus algorithm —
 Paxos, Raft, Zab (ZooKeeper's protocol), Viewstamped Replication — resolves
@@ -144,7 +145,8 @@ sequenceDiagram
 **Log replication.** Once elected, the leader is the only node that accepts
 client writes. For each write, it appends an entry to its own log, then
 sends `AppendEntries` RPCs to followers in parallel. Once a **majority**
-(including itself) has durably stored the entry, the leader considers it
+(including itself) has durably stored an entry from the leader's **current
+term**, the leader considers it
 **committed**, applies it to its own state machine, and responds to the
 client. Followers apply committed entries to their own state machines as
 they learn the commit point (via the leader's next heartbeat, which
@@ -173,6 +175,13 @@ sequenceDiagram
     L-->>C: success
     Note over L,F2: F2's ack is not required for commit<br/>(2 of 3 is already a majority) —<br/>but F2 will catch up on the next heartbeat.
 ```
+
+The "current term" qualifier is a safety rule, not a detail. An entry left
+over from an earlier term can sit on a majority and still be overwritten by
+a later leader (Figure 8 of the Raft paper), so a leader never commits such
+entries by counting replicas. They become committed indirectly, when an
+entry from the current term that follows them commits — which is why a new
+leader appends a no-op entry as soon as it is elected.
 
 Why a majority, specifically? Because any two majorities of the same set
 of nodes must overlap by at least one node. That overlap guarantees that
@@ -219,7 +228,7 @@ parts of the algorithm rather than left as an exercise.
 The core mechanical difference worth being able to state precisely: Raft
 has a strong, stable leader for extended periods and only that leader ever
 proposes values, replicating a log in strict order; classic (single-decree)
-Paxos allows any acceptor to potentially handle competing concurrent
+Paxos allows any proposer to issue competing concurrent
 proposals with no inherent notion of a stable leader, which is more
 flexible in theory but is exactly the source of its practical complexity
 and the reason virtually every real-world Paxos deployment adds a
@@ -286,7 +295,7 @@ in the same sentence) is itself a Staff-level signal.
 | Understandability | Designed explicitly for this; leader election, replication, membership change specified together | Notoriously difficult to implement correctly from the paper alone |
 | Membership changes | Specified as part of the core protocol (joint consensus) | Left to each implementation to design |
 | Performance (steady state) | Comparable — both need a majority round trip per committed entry | Comparable |
-| Adoption | etcd, Consul, and most newer systems | Historically Chubby, many older Google infrastructure systems; conceptually underlies Zab (ZooKeeper) |
+| Adoption | etcd, Consul, and most newer systems | Historically Chubby, many older Google infrastructure systems; ZooKeeper uses Zab, a related but distinct protocol |
 
 ## When you would NOT reach for consensus
 
@@ -362,8 +371,8 @@ data plane itself.
 
 ## Key Takeaways
 
-- Consensus requires agreement, validity, and termination; FLP proves you
-  can't guarantee all three under pure asynchrony with even one crash
+- Consensus requires agreement, validity, and termination; FLP proves a
+  deterministic protocol can't guarantee all three under pure asynchrony with even one crash
   failure, so real protocols guarantee safety always and termination only
   under partial synchrony.
 - Raft decomposes consensus into leader election, log replication, and

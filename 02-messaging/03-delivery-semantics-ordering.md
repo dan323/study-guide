@@ -109,7 +109,10 @@ this via idempotent producers (each producer attaches a sequence number
 per partition, and the broker deduplicates retried sends with the same
 sequence number) combined with transactional writes across
 partitions/topics (so a consume-transform-produce pipeline either commits
-its input offset and output message atomically, or neither happens) — this
+its input offset and output message atomically, or neither happens, as seen
+by downstream consumers that set `isolation.level=read_committed`; the
+default, `read_uncommitted`, also returns records from aborted
+transactions) — this
 is a real, valuable, and narrowly-scoped guarantee, but it is scoped
 specifically to interactions *within* that system (a Kafka-to-Kafka
 pipeline), not to arbitrary external side effects like calling a
@@ -149,7 +152,14 @@ Common techniques for making an operation idempotent:
   a repeat, returns the previously recorded result without re-executing
   the side effect. This is the standard pattern for payment APIs
   specifically because "charge this card" is the textbook example of an
-  operation that must never silently execute twice.
+  operation that must never silently execute twice. The check must be
+  atomic with the effect: claim the key with a unique constraint and commit
+  it in the same transaction as the state change, because "look up, then
+  execute" lets two concurrent deliveries both execute. For an external
+  effect, which can't join your transaction, record the key as *pending*,
+  pass the same idempotency key to the provider, and mark it done only after
+  the effect is confirmed — marking it done first loses the work if you
+  crash.
 - **Natural idempotency via upserts**: designing the operation itself to
   be naturally idempotent — e.g., "set the user's email to X" is
   idempotent by construction (applying it twice yields the same end
@@ -164,8 +174,10 @@ Common techniques for making an operation idempotent:
   instead of double-applying the effect.
 - **Deduplication tables with a bounded window**: recording processed
   message IDs (or offsets) in a durable store with a retention window
-  matched to the maximum plausible redelivery delay, checked before
-  processing — this is the general-purpose fallback when the operation
+  matched to the maximum plausible redelivery delay, with the ID inserted
+  under a unique constraint in the same transaction as the processing's
+  effect (recording it beforehand, separately, loses the message if
+  processing then fails) — this is the general-purpose fallback when the operation
   itself can't be made naturally idempotent, at the cost of extra storage
   and a lookup on every message.
 
