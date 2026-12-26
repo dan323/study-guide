@@ -361,14 +361,6 @@ The model is now part of billing and pacing: if predicted CTR is twice the real 
 | Stream processor state as the only deduplication for billing | Correctness then depends on checkpoint and sink configuration and on state retention | Reporting, or with a transactional sink whose guarantees you have tested |
 | Bill from the reporting store | Deduplication is eventual and rows can be rewritten | Never for invoices |
 
-## Staff-level Follow-ups
-
-- **External bidders (real-time bidding).** Fan out in parallel with a per-bidder deadline, drop late bids, circuit-break slow bidders, and meter their spend separately.
-- **Frequency capping** ("show a user this ad at most three times a day"). A per-user counter in the feature store, incremented when the ad is served. It is approximate across regions.
-- **Multiple regions.** Give each region a share of each daily budget, held and capped regionally, and rebalance periodically. The sum of the regional caps must never exceed the campaign cap, so move budget only by first reducing the donor.
-- **Prepaid accounts.** Add an account balance check, which spans campaigns and therefore shards. Holds and a periodic, conservative allocation per shard work the same way.
-- **Conversions billed days later.** The deduplication window, token expiry and budget attribution all have to grow.
-
 ## Common Interview Questions
 
 - Why can over-delivery not be zero, and which of pacing, holds and the ledger cap is an actual guarantee?
@@ -376,6 +368,14 @@ The model is now part of billing and pacing: if predicted CTR is twice the real 
 - The ledger is down for an hour. What happens to holds, delivery and invoices?
 - An advertiser halves the daily budget at noon. Which stores change, in what order, and what is still owed?
 - How do you rank a CPC ad against a CPM ad, and what breaks if the click model is off by a factor of two?
+
+## Staff-level Follow-ups
+
+- **External bidders (real-time bidding).** Fan out in parallel with a per-bidder deadline, drop late bids, circuit-break slow bidders, and meter their spend separately.
+- **Frequency capping** ("show a user this ad at most three times a day"). A per-user counter in the feature store, incremented when the ad is served. It is approximate across regions.
+- **Multiple regions.** Give each region a share of each daily budget, held and capped regionally, and rebalance periodically. The sum of the regional caps must never exceed the campaign cap, so move budget only by first reducing the donor.
+- **Prepaid accounts.** Add an account balance check, which spans campaigns and therefore shards. Holds and a periodic, conservative allocation per shard work the same way.
+- **Conversions billed days later.** The deduplication window, token expiry and budget attribution all have to grow.
 
 ## Common Mistakes
 
