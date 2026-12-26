@@ -358,9 +358,12 @@ Deleting a file must not delete chunks that another version uses, or that an upl
 2. Manifests referenced by no file and no version are deleted, which cascades to `manifest_chunks`. The foreign keys from `files` and `file_versions` stop a concurrent restore from losing its manifest.
 3. A sweeper removes chunk rows that are unreferenced and past `protect_until`.
 
-The age that matters in step 1 is time since replacement or deletion, not since creation. A version saved a year ago and overwritten a minute ago must survive another 30 days:
+The age that matters in step 1 is time since replacement or deletion, not since creation. A version saved a year ago and overwritten a minute ago must survive another 30 days. The job takes the namespace lock first, as commits do, so a restore right at the 30-day limit runs wholly before or wholly after the purge:
 
 ```sql
+BEGIN;
+SELECT 1 FROM namespaces WHERE namespace_id = $1 FOR UPDATE;
+
 DELETE FROM file_versions                  -- current versions have NULL and never match
  WHERE namespace_id = $1 AND superseded_at < now() - interval '30 days';
 
@@ -371,6 +374,7 @@ WITH purged AS (
 )
 DELETE FROM file_versions v USING purged p
  WHERE v.namespace_id = p.namespace_id AND v.file_id = p.file_id;
+COMMIT;
 ```
 
 The sweeper in step 3, one chunk at a time:
@@ -448,14 +452,6 @@ After an epoch change there is one more rule: the client's stored version number
 | Peer-to-peer only sync | Devices must be online together | Privacy-first LAN product. LAN transfer is also a useful addition here |
 | One global change log | One ordering bottleneck for unrelated users | A small single-tenant deployment |
 
-## Staff-level Follow-ups
-
-- **End-to-end encryption?** Clients manage and share keys, rekey on member removal, and the server loses previews, search and content checks. Checksums are then over ciphertext.
-- **A file shared with millions of readers?** Put a CDN in front of chunk downloads (section 04 chapter 6). Chunks are immutable, which makes caching easy, but URL or token checks must still enforce access.
-- **Member removed from a shared folder?** Stop issuing URLs and drop the subscription. Already issued URLs work until they expire, and downloaded files cannot be recalled.
-- **Data residency?** Pin each namespace's metadata and chunks to a region, and treat cross-region moves like cross-shard moves.
-- **Mostly media that never changes?** Content-defined chunking buys little, so fixed-size chunks and colder storage classes matter more.
-
 ## Common Interview Questions
 
 - Why split files into content-defined chunks, and when does that not help?
@@ -464,6 +460,14 @@ After an epoch change there is one more rule: the client's stored version number
 - How do you make a commit safe to retry after a lost response?
 - How do you delete unused chunks while uploads are running, and when does the 30-day retention clock start?
 - Why deduplicate only inside a namespace, and what does that cost?
+
+## Staff-level Follow-ups
+
+- **End-to-end encryption?** Clients manage and share keys, rekey on member removal, and the server loses previews, search and content checks. Checksums are then over ciphertext.
+- **A file shared with millions of readers?** Put a CDN in front of chunk downloads (section 04 chapter 6). Chunks are immutable, which makes caching easy, but URL or token checks must still enforce access.
+- **Member removed from a shared folder?** Stop issuing URLs and drop the subscription. Already issued URLs work until they expire, and downloaded files cannot be recalled.
+- **Data residency?** Pin each namespace's metadata and chunks to a region, and treat cross-region moves like cross-shard moves.
+- **Mostly media that never changes?** Content-defined chunking buys little, so fixed-size chunks and colder storage classes matter more.
 
 ## Common Mistakes
 
