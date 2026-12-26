@@ -62,8 +62,11 @@ Finished Jobs and their Pods are kept until removed, so set
 `parallelism` controls how many Pods run at once. With `completions`
 set, this is a fixed-size batch. With `completionMode: Indexed`, each Pod
 receives a distinct index, so a backfill over 100 ID ranges needs no
-external coordinator: Pod *i* handles range *i*. For work of unknown
-size, Pods instead pull from a queue and exit when it is empty.
+external coordinator: Pod *i* handles range *i*. An index is not a lock:
+after a node failure or eviction, two Pods can run the same one for a
+while, so processing a range must be safe to repeat and to run
+concurrently. For work of unknown size, Pods instead pull from a queue and
+exit when it is empty.
 
 <a id="fig-job-indexed-parallelism"></a>
 **Figure 7.4.2: an indexed Job partitions a backfill by handing each Pod a distinct index**
@@ -85,8 +88,10 @@ starts, or a CronJob can miss a tick. A Job can therefore run your work
 more than once, or not at all, and the work must be **idempotent** — section 02 chapter 3's argument,
 unchanged. In practice that means upserts instead of inserts,
 checkpointing progress so a retry resumes, and, for external side effects, recording the intent as *pending* under a
-unique run ID, sending it with that ID as the idempotency key where the
-remote service supports one, and marking it done afterwards (the outbox
+key that names the logical effect (customer and billing period, not the run,
+since two Jobs can be created for one occurrence), sending it with that key as
+the idempotency key where the remote service supports one, and marking it done
+afterwards (the outbox
 pattern, section 02 chapter 5). Merely recording the ID first is not
 enough: a crash before the call would make every retry skip it. Without
 remote idempotency, a pending record has to be reconciled, not blindly
@@ -101,7 +106,7 @@ Deployment over ReplicaSet. The settings that matter operationally:
 | Setting | Question it answers |
 |---|---|
 | `concurrencyPolicy: Allow` (default) | Previous run still going: start another anyway |
-| `concurrencyPolicy: Forbid` | Previous run still going: skip this one |
+| `concurrencyPolicy: Forbid` | Previous run still going: do not start now. It can still start late, once the previous run ends, if its deadline allows |
 | `concurrencyPolicy: Replace` | Previous run still going: kill it, start fresh |
 | `startingDeadlineSeconds` | How late a run may start before it counts as missed |
 | `successfulJobsHistoryLimit`, `failedJobsHistoryLimit` | How many finished Jobs to keep |
@@ -114,7 +119,7 @@ flowchart TD
     Tick["Schedule fires"] --> Running{"Previous Job<br/>still running?"}
     Running -->|"no"| Create["Create new Job"]
     Running -->|"yes, Allow"| Overlap["Create it — runs overlap"]
-    Running -->|"yes, Forbid"| Skip["Skip this run"]
+    Running -->|"yes, Forbid"| Skip["Hold back: start late<br/>if the deadline allows, else miss"]
     Running -->|"yes, Replace"| Kill["Delete old Job,<br/>create new one"]
 ```
 
@@ -124,6 +129,10 @@ acted, it records a warning; behavior here has differed between versions
 and documentation, so don't read the warning as proof either way, and check
 that new Jobs appear. Setting `startingDeadlineSeconds` narrows the window
 over which misses are counted.
+
+`Forbid` is not a strict lock either: a controller acting on stale status can
+start a second Job. Work that must never overlap needs its own mutual
+exclusion, with fencing (section 01 chapter 7).
 
 The most damaging CronJob failure is silent: it stops running and nothing
 alerts, because no process is failing. Alert on **time since last
@@ -146,7 +155,7 @@ schema changes, since old and new Pods coexist during a rolling update
 |---|---|---|
 | `restartPolicy: Never` | Failed Pods and logs preserved | Failed Pods accumulate |
 | `restartPolicy: OnFailure` | Less churn, reuses the scheduled Pod | Earlier attempt logs are harder to recover |
-| `Forbid` | No overlapping runs | Runs are skipped; a hung Job blocks all later ones |
+| `Forbid` | Avoids overlap in normal operation | Runs are delayed or missed; a hung Job blocks all later ones |
 | `Allow` | Every tick starts on time | Overlaps can contend or double-process |
 | Indexed Job | Coordinator-free static partitioning | Uneven partitions leave stragglers |
 | Queue workers | Natural load balancing | A queue to operate |

@@ -572,7 +572,7 @@ be sparse until more of `01-distributed-systems/` exists.
   application code. See `07-kubernetes/07-networking.md`.
 - **Observability** — the ability to explain a system's behavior from the logs, metrics and traces it emits. See
   `08-observability/01-logging.md`.
-- **Cardinality** — the number of distinct series a metric produces, the product of its label values; the main driver of metrics cost. See
+- **Cardinality** — the number of distinct series a metric produces, at most the product of its label cardinalities; the main driver of metrics cost. See
   `08-observability/02-metrics.md`.
 - **Trace and span** — a span is one timed operation; a trace is the tree of spans sharing a trace ID. See
   `08-observability/03-tracing.md`.

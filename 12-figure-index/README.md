@@ -230,13 +230,13 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 7.7.1: overlay networking wraps Pod packets in node packets; native routing carries Pod IPs directly](../07-kubernetes/07-networking.md#fig-overlay-vs-native) — *Kubernetes Networking: CNI and Service Mesh*
 - [Figure 7.7.2: L4 balancing pins a multiplexed connection to one Pod; an L7 proxy spreads individual requests](../07-kubernetes/07-networking.md#fig-l4-connection-imbalance) — *Kubernetes Networking: CNI and Service Mesh*
 - [Figure 7.7.3: with default-deny in place, only explicitly allowed paths succeed](../07-kubernetes/07-networking.md#fig-network-policy-default-deny) — *Kubernetes Networking: CNI and Service Mesh*
-- [Figure 7.7.4: in a sidecar mesh, proxies carry and secure all traffic, configured by a central control plane](../07-kubernetes/07-networking.md#fig-service-mesh-sidecar) — *Kubernetes Networking: CNI and Service Mesh*
+- [Figure 7.7.4: in a sidecar mesh, proxies carry and secure the traffic the mesh captures, configured by a central control plane](../07-kubernetes/07-networking.md#fig-service-mesh-sidecar) — *Kubernetes Networking: CNI and Service Mesh*
 
 ### 08 - Observability
 
 - [Figure 8.1.1: a log pipeline — the buffer absorbs spikes so that a slow store does not push back on applications](../08-observability/01-logging.md#fig-log-pipeline) — *Logging*
 - [Figure 8.1.2: indexing more at write time makes reads faster and ingestion more expensive](../08-observability/01-logging.md#fig-log-indexing-tradeoff) — *Logging*
-- [Figure 8.2.1: series count is the product of label cardinalities, so one unbounded label dominates everything](../08-observability/02-metrics.md#fig-cardinality-explosion) — *Metrics*
+- [Figure 8.2.1: the product of label cardinalities bounds the series count, so one unbounded label dominates everything](../08-observability/02-metrics.md#fig-cardinality-explosion) — *Metrics*
 - [Figure 8.2.2: aggregate the histogram buckets first, then compute the quantile](../08-observability/02-metrics.md#fig-histogram-aggregation) — *Metrics*
 - [Figure 8.3.1: a trace — nested spans showing that one downstream call dominates the request](../08-observability/03-tracing.md#fig-trace-waterfall) — *Distributed Tracing*
 - [Figure 8.3.2: each hop keeps the trace ID and becomes the parent of the next span](../08-observability/03-tracing.md#fig-context-propagation) — *Distributed Tracing*
