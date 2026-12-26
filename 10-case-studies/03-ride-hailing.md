@@ -435,7 +435,9 @@ Rules that keep it correct:
   database clock decides, not the phone. A successful accept also sets the
   `trip_offers` outcome to `ACCEPTED`.
 - **Retries are safe.** A repeated accept that finds this `offer_id` already
-  accepted on this trip returns success.
+  accepted returns success only if the trip still has this `driver_id` and is
+  `ACCEPTED`, `ARRIVED` or `IN_PROGRESS`. Otherwise, for example after a rider
+  cancel, it returns the current trip state.
 - **Events leave through the outbox** and are delivered at least once. Billing
   must deduplicate, for example by using `trip_id` as its idempotency key and
   keeping the charge pending until the provider confirms it (section 02
@@ -453,7 +455,13 @@ A request only ever needs drivers near the pickup, so geography is a natural
 partition key. Each region runs its own gateways, index, matchers and
 database. A metro area is never split, and region borders run through sparse
 land. A global directory maps location to region, is read-mostly and is
-cached.
+cached. It also records each driver's home region, set at registration and
+updated by each handoff. That record only routes handoff requests and grants no
+right to claim.
+
+Commands about a trip (accept, decline, arrived, start, end, cancel) go to the
+region where the trip is homed, wherever the phone is. Offers and trip responses
+name that region, and gateways forward to it.
 
 The hard case is a driver who ends a trip in another region. The trip stays
 homed where it began. The authority to claim the driver must be in at most one
@@ -465,19 +473,32 @@ region at a time, so the move is a recorded handoff with a per-driver epoch
 
 ```mermaid
 sequenceDiagram
+    participant Dr as Driver app
+    participant B as Region B database
+    participant D as Global directory
     participant A as Region A database
     participant R as Relay
-    participant B as Region B database
-    participant Dr as Driver app
+    Dr->>B: go online
+    B-->>Dr: refused, retry later
+    B->>D: look up home region
+    D-->>B: region A
+    B->>A: request handoff to B
     A->>A: in one transaction set MOVED if idle and record handoff epoch 8
     R->>A: read pending handoff
     R->>B: transfer driver, epoch 8
     B->>B: apply as OFFLINE only if epoch is higher than stored
     B-->>R: confirmed
+    R->>D: set home to B only if epoch is higher than stored
     R->>A: mark handoff delivered
-    Dr->>B: go online
+    Dr->>B: retry go online
     B->>B: OFFLINE to AVAILABLE
 ```
+
+A driver's app asks to go online in the region where it now is, whether after
+a trip or after travelling while offline. A region that cannot accept looks up
+the home region and asks it to hand the driver over. The relay marks a handoff
+delivered only after both the new region and the directory have it, so a failed
+directory update is retried.
 
 Region A gives up the driver, only if they hold no offer or trip:
 
@@ -506,14 +527,18 @@ ON CONFLICT (driver_id) DO UPDATE
 `MOVED` is not the same as `OFFLINE`. Going online is an
 `UPDATE ... WHERE status = 'OFFLINE'`, never an upsert, and claims require
 `AVAILABLE`. So a go-online that reaches region A through a stale directory
-entry matches nothing and is redirected, and only a handoff with a higher epoch
-can bring the row back. A region with no row for a driver refuses in the same
-way (the first row is created once, at registration).
+entry matches nothing, and only a handoff with a higher epoch can bring the row
+back. A region with no row for a driver refuses in the same way (the first row
+is created once, at registration).
 
 The handoff moves authority, not availability. Region B never marks the driver
 `AVAILABLE` by itself: the app asks to go online, retrying until the handoff
 has arrived. A driver who goes offline while it is pending simply stops asking,
 and their row lands in B as `OFFLINE`.
+
+A delayed handoff request can move an idle driver who has already turned back.
+Nothing is claimed twice, but the driver gets no offers until they are online
+again, so the app should check its status from time to time.
 
 A crash in the middle leaves a pending record that is retried, and the driver
 is briefly unmatchable rather than matchable twice. This holds only while
