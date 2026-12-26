@@ -131,10 +131,12 @@ CREATE UNIQUE INDEX ON file_versions (namespace_id, file_id) WHERE superseded_at
 CREATE TABLE journal (
   namespace_id bigint NOT NULL, seq bigint NOT NULL, file_id uuid NOT NULL,
   state        jsonb  NOT NULL,            -- the file's state after this change
+  created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (namespace_id, seq)
 );
 CREATE TABLE commits (
   namespace_id bigint NOT NULL, commit_id uuid NOT NULL, result_seq bigint,
+  created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (namespace_id, commit_id)
 );
 CREATE TABLE outbox (
@@ -282,7 +284,13 @@ VALUES ($1, 'notify', jsonb_build_object('seq', :seq));
 COMMIT;
 ```
 
-This edits an existing file. Creates, renames and deletes have the same frame with a different `files` statement: a delete sets `deleted_at` (a folder delete does so for every descendant), and restoring from the trash clears it. The `commit_id` record and the change commit or roll back together, so a retry cannot find a marker for work that did not happen (section 05 chapter 3).
+This edits an existing file. Creates, renames and deletes have the same frame with a different `files` statement: a delete sets `deleted_at` (a folder delete does so for every descendant), and restoring from the trash clears it.
+
+A commit that changes `n` files adds `n` to `head_seq` instead of 1 and writes one journal row per file, each with its own `seq`, which also becomes that file's `version`. `result_seq` stores the last one. The commit is atomic on the server, but a device that pages through `changes` may apply it over several pages.
+
+A create, move or restore also checks, after taking the namespace lock, that the target folder is the root or a row with `deleted_at IS NULL`. Otherwise it rolls back and answers "folder deleted". Without this, an offline create could put a live file inside a trashed folder, and the purge would later remove its parent. A folder restored with its contents is restored from the top down.
+
+The `commit_id` record and the change commit or roll back together, so a retry cannot find a marker for work that did not happen (section 05 chapter 3).
 
 The `UPDATE namespaces` row lock is held until commit. Therefore `seq` values within a namespace become visible in increasing order with no later-filled gaps, and a cursor never skips an entry. A database sequence would not give this: a transaction holding number 41 can commit after 42 is already visible. Nothing orders changes **across** namespaces.
 
@@ -296,6 +304,7 @@ The chunk rows need care too. `HEAD` runs before the transaction, and meanwhile 
 | Content changed | Keep the server's file, commit the local one as "report (conflicted copy, laptop).docx" |
 | File deleted, local copy edited | Restore it with the edit as a new commit (a new file if already purged), because losing an edit is worse than an unwanted file |
 | Another file took the same name (unique index violation) | Save under a conflict name |
+| Target folder was deleted | Create, move or restore at the top level instead |
 
 <a id="fig-cs-sync-conflict"></a>
 **Figure 10.5.3: two offline edits of one version produce two files, not a silent overwrite**
@@ -321,6 +330,23 @@ Two more details:
 
 - **Folder cycles.** Concurrently moving A into B and B into A passes both version checks. Inside the transaction, after taking the namespace lock, walk the new parent's ancestors and reject the move if the moved folder is among them. The lock makes this check safe.
 - **Client apply.** Download to a temporary file and rename it into place. Before replacing, move the old file aside and confirm it still matches the last synced hash, otherwise keep it as a conflict copy. This narrows, but does not close, the race with a program still writing through an open handle. Advance the cursor only after applying, and ignore entries whose version is not newer than the local one within the same epoch, so re-applying is harmless.
+
+### Retention of retry records and the journal
+
+Both tables grow with every commit, so a job prunes them per namespace. Keep retry records for 7 days. A retry that arrives later is treated as a new commit: it fails its version check or finds the file already there, so the client reads `changes` before doing anything else, and at worst it is left with a duplicate copy. Keep the journal for longer than the offline window you support, here 90 days, and advance `log_floor` in the same statement as the prune:
+
+```sql
+DELETE FROM commits
+ WHERE namespace_id = $1 AND created_at < now() - interval '7 days';
+
+WITH gone AS (
+  DELETE FROM journal
+   WHERE namespace_id = $1 AND created_at < now() - interval '90 days'
+  RETURNING seq
+)
+UPDATE namespaces SET log_floor = GREATEST(log_floor, (SELECT max(seq) FROM gone))
+ WHERE namespace_id = $1;
+```
 
 ### Safe garbage collection
 
