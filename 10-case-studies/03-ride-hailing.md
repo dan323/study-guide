@@ -110,7 +110,8 @@ CREATE UNIQUE INDEX one_active_trip_per_driver ON trips (driver_id)
 CREATE TABLE driver_state (
   driver_id        uuid PRIMARY KEY,
   status           text NOT NULL CHECK (status IN
-                     ('OFFLINE','AVAILABLE','OFFERED','ON_TRIP')),
+                     ('OFFLINE','AVAILABLE','OFFERED','ON_TRIP','MOVED')),
+  home_epoch       bigint NOT NULL DEFAULT 0,
   trip_id          uuid REFERENCES trips (trip_id),
   offer_id         uuid,
   offer_expires_at timestamptz
@@ -118,6 +119,28 @@ CREATE TABLE driver_state (
 
 CREATE INDEX expiring_offers ON driver_state (offer_expires_at)
   WHERE status = 'OFFERED';
+
+CREATE INDEX pending_trips ON trips (created_at) WHERE state = 'REQUESTED';
+
+CREATE TABLE trip_offers (
+  trip_id   uuid NOT NULL REFERENCES trips (trip_id),
+  driver_id uuid NOT NULL,
+  offer_id  uuid NOT NULL UNIQUE,
+  outcome   text NOT NULL DEFAULT 'PENDING' CHECK (outcome IN
+              ('PENDING','ACCEPTED','DECLINED','EXPIRED','CANCELLED')),
+  PRIMARY KEY (trip_id, driver_id)
+);
+
+CREATE TABLE handoffs (
+  driver_id    uuid NOT NULL REFERENCES driver_state (driver_id),
+  epoch        bigint NOT NULL,
+  to_region    text NOT NULL,
+  delivered_at timestamptz,
+  PRIMARY KEY (driver_id, epoch)
+);
+
+CREATE INDEX pending_handoffs ON handoffs (driver_id)
+  WHERE delivered_at IS NULL;
 
 CREATE TABLE idempotency_keys (
   rider_id     uuid NOT NULL,
@@ -134,7 +157,13 @@ CREATE TABLE outbox (
   payload      jsonb NOT NULL,
   published_at timestamptz
 );
+
+CREATE INDEX unpublished_outbox ON outbox (id) WHERE published_at IS NULL;
 ```
+
+The partial indexes keep the matcher and the relay from scanning the whole of
+`trips` (about 10 million new rows a day) or `outbox` to find the few rows
+still waiting. `trip_offers` records who has already been offered each trip.
 
 Creating a trip inserts the `trips` row, the key row and an outbox row in one
 transaction. The primary key claims the idempotency key atomically: a
@@ -263,6 +292,11 @@ UPDATE trips
  WHERE trip_id = $1 AND state = 'REQUESTED';
 -- 0 rows: ROLLBACK, the trip was cancelled or already offered
 
+INSERT INTO trip_offers (trip_id, driver_id, offer_id)
+VALUES ($1, $2, $3)
+ON CONFLICT (trip_id, driver_id) DO NOTHING;
+-- 0 rows: ROLLBACK, this driver already had this trip
+
 INSERT INTO outbox (trip_id, type, payload)
 VALUES ($1, 'OFFER_CREATED',
         jsonb_build_object('offer_id', $3::uuid, 'driver_id', $2::uuid));
@@ -275,6 +309,13 @@ against the committed row and matches nothing. This holds in PostgreSQL's
 default Read Committed level (section 03 chapter 3 covers the technique). The
 partial unique index is a second line of defence against a code path that
 forgets the condition.
+
+Matching also drops every driver already in `trip_offers` for this trip before
+ranking. Without that record, a driver who declines or never taps returns to
+`AVAILABLE`, is still the nearest, and gets the same trip again until it ends
+in `NO_DRIVER`. The primary key enforces the rule even when a matcher works
+from a stale candidate list. (To stop an unattended phone delaying other trips
+too, set a driver `OFFLINE` after a few ignored offers in a row.)
 
 <a id="fig-cs-ride-claim"></a>
 **Figure 10.3.3: two matchers race for one driver and one wins**
@@ -354,6 +395,30 @@ A driver who cancels after accepting would add `ACCEPTED --> REQUESTED`. It is
 left out here for brevity, and it must release the driver in the same
 transaction.
 
+Decline and expiry release the driver, return the trip and record the outcome
+together:
+
+```sql
+BEGIN;
+
+UPDATE driver_state
+   SET status = 'AVAILABLE', trip_id = NULL, offer_id = NULL,
+       offer_expires_at = NULL
+ WHERE driver_id = $2 AND status = 'OFFERED' AND offer_id = $3;
+-- the sweeper adds: AND offer_expires_at <= now()
+-- 0 rows: ROLLBACK, something else already settled this offer
+
+UPDATE trips
+   SET state = 'REQUESTED', driver_id = NULL, version = version + 1
+ WHERE trip_id = $1 AND state = 'OFFERED' AND driver_id = $2;
+-- 0 rows: ROLLBACK and re-read
+
+UPDATE trip_offers SET outcome = $4   -- 'DECLINED' or 'EXPIRED'
+ WHERE offer_id = $3;
+
+COMMIT;
+```
+
 Rules that keep it correct:
 
 - **Every transition is conditional** on the current state (and on `offer_id`
@@ -362,11 +427,13 @@ Rules that keep it correct:
   and `trips` second everywhere, which avoids deadlocks between these paths.
   A cancel therefore reads the trip's `driver_id`, updates the driver row
   matching that `trip_id`, then updates the trip only if state and `driver_id`
-  are unchanged, and otherwise rolls back and retries.
+  are unchanged, and otherwise rolls back and retries. If an offer was pending,
+  the same transaction marks it `CANCELLED`.
 - **Accept against expiry.** Accept requires `status = 'OFFERED'`, the matching
   `offer_id` and `offer_expires_at > now()`. The sweeper requires
   `offer_expires_at <= now()`. The row lock lets only one take effect. The
-  database clock decides, not the phone.
+  database clock decides, not the phone. A successful accept also sets the
+  `trip_offers` outcome to `ACCEPTED`.
 - **Retries are safe.** A repeated accept that finds this `offer_id` already
   accepted on this trip returns success.
 - **Events leave through the outbox** and are delivered at least once. Billing
@@ -389,9 +456,9 @@ land. A global directory maps location to region, is read-mostly and is
 cached.
 
 The hard case is a driver who ends a trip in another region. The trip stays
-homed where it began. The authority to claim the driver must be in one region
-at a time, so the move is a recorded handoff with a per-driver epoch that
-increases on each move:
+homed where it began. The authority to claim the driver must be in at most one
+region at a time, so the move is a recorded handoff with a per-driver epoch
+(`home_epoch`) that increases on each move:
 
 <a id="fig-cs-ride-handoff"></a>
 **Figure 10.3.5: moving an idle driver between regions**
@@ -401,19 +468,58 @@ sequenceDiagram
     participant A as Region A database
     participant R as Relay
     participant B as Region B database
-    A->>A: in one transaction set OFFLINE if AVAILABLE and record handoff epoch 8
+    participant Dr as Driver app
+    A->>A: in one transaction set MOVED if idle and record handoff epoch 8
     R->>A: read pending handoff
-    R->>B: activate driver, epoch 8
-    B->>B: apply only if epoch is higher than stored
+    R->>B: transfer driver, epoch 8
+    B->>B: apply as OFFLINE only if epoch is higher than stored
     B-->>R: confirmed
     R->>A: mark handoff delivered
+    Dr->>B: go online
+    B->>B: OFFLINE to AVAILABLE
 ```
 
-The source gives up authority before the destination takes it. A crash in the
-middle leaves a pending record that is retried, and the driver is briefly
-unmatchable rather than matchable twice. The epoch makes a late, repeated
-message harmless. This needs a `home_epoch` column on `driver_state` and a
-`handoffs` table, omitted from the schema above.
+Region A gives up the driver, only if they hold no offer or trip:
+
+```sql
+WITH moved AS (
+  UPDATE driver_state
+     SET status = 'MOVED', home_epoch = home_epoch + 1,
+         trip_id = NULL, offer_id = NULL, offer_expires_at = NULL
+   WHERE driver_id = $1 AND status IN ('OFFLINE','AVAILABLE')
+  RETURNING driver_id, home_epoch
+)
+INSERT INTO handoffs (driver_id, epoch, to_region)
+SELECT driver_id, home_epoch, $2 FROM moved;
+```
+
+Region B accepts authority, ignoring repeated or late messages:
+
+```sql
+INSERT INTO driver_state (driver_id, status, home_epoch)
+VALUES ($1, 'OFFLINE', $2)
+ON CONFLICT (driver_id) DO UPDATE
+   SET status = 'OFFLINE', home_epoch = EXCLUDED.home_epoch
+ WHERE driver_state.home_epoch < EXCLUDED.home_epoch;
+```
+
+`MOVED` is not the same as `OFFLINE`. Going online is an
+`UPDATE ... WHERE status = 'OFFLINE'`, never an upsert, and claims require
+`AVAILABLE`. So a go-online that reaches region A through a stale directory
+entry matches nothing and is redirected, and only a handoff with a higher epoch
+can bring the row back. A region with no row for a driver refuses in the same
+way (the first row is created once, at registration).
+
+The handoff moves authority, not availability. Region B never marks the driver
+`AVAILABLE` by itself: the app asks to go online, retrying until the handoff
+has arrived. A driver who goes offline while it is pending simply stops asking,
+and their row lands in B as `OFFLINE`.
+
+A crash in the middle leaves a pending record that is retried, and the driver
+is briefly unmatchable rather than matchable twice. This holds only while
+neither database loses a committed handoff. A region recovered from a lagging
+standby may have lost a `MOVED` mark, so it must compare epochs with the other
+regions before it claims drivers again.
 
 Near a border, a rider may miss a closer driver across it. That is accepted
 because borders are placed where this is rare. If it is not rare, move the
@@ -430,7 +536,7 @@ border rather than adding cross-region claims.
 | Outbox relay | Offers and events are delayed | Restart and resume, duplicates are deduplicated |
 | Offer expiry sweeper | Silent drivers stay `OFFERED` | Run several, the update is conditional. Alert on oldest expired offer |
 | Location log | History gaps grow | Gateways buffer within a limit, then drop history before live updates |
-| Whole region | That region stops taking trips | Other regions unaffected. Recover from a standby region, accepting that asynchronous cross-region replication can lose recent writes, then reconcile with driver apps |
+| Whole region | That region stops taking trips | Other regions unaffected. Recover from a standby region, accepting that asynchronous cross-region replication can lose recent writes, then reconcile driver epochs with other regions and trips with driver apps |
 
 Out-of-order pings can occur around a reconnect. A gateway drops a `seq` lower
 than one it has seen on that connection, but two gateways can briefly disagree.
@@ -454,15 +560,30 @@ for claims.
 - **Pooled rides.** A driver holds several trips. Replace the one-active-trip
   index with a capacity counter updated conditionally
   (`seats_taken + n <= seats`), and match on route insertion cost.
-- **Broadcast offers.** Offer to five drivers and let the first accept win: the
-  conditional update moves to the trip row, and four drivers get a "taken"
-  message.
+- **Broadcast offers.** Offer to five drivers and let the first accept win.
+  Sending offers only records them in `trip_offers`; the claim happens at
+  accept time. In one transaction, update the driver row first (`AVAILABLE` to
+  `ON_TRIP`) and then the trip row (`REQUESTED` to `ACCEPTED`), both
+  conditionally, and roll back if either matches nothing. The other four get a
+  "taken" message. A driver may now see several offers but can win only one
+  trip, so the "one active offer" requirement has to be relaxed or enforced
+  separately by the matcher.
 - **Ping every second.** Writes quadruple to 500,000 per second. Ping adaptively
   instead: often on a trip or near a pickup, rarely when parked.
 - **Scheduled rides.** A durable timer creates the `REQUESTED` trip ahead of
   pickup time, idempotently.
 - **Surge pricing.** Aggregate demand and supply per cell from the event and
   location logs. It is a stream job, off the matching path.
+
+## Common Interview Questions
+
+- Why are live positions and trip state kept in different stores?
+- How do you find nearby drivers, and what happens at a cell edge?
+- Two matchers pick the same driver at the same moment. What exactly stops the
+  second one?
+- A driver accepts just as the offer expires. Who wins?
+- A driver ignores an offer. How do you make sure the next one goes elsewhere?
+- A driver finishes a trip in another region. When can they be matched again?
 
 ## Common Mistakes
 
@@ -475,15 +596,32 @@ for claims.
 - Forgetting offer expiry, so an unresponsive phone blocks a driver forever.
 - Sharding by `driver_id`, which forces every proximity search to hit every
   shard.
+- Re-offering a trip to a driver who already declined or ignored it.
+- Letting a driver who was handed to another region go online in the old one.
+
+## Red Flags
+
+- "Redis knows who is available, so we assign from it." The index is allowed to
+  be stale and can be lost.
+- "A distributed lock per driver makes double assignment impossible." Expiry
+  and failover can both leave two holders.
+- "Regions can each assign the driver and reconcile later." Two riders are
+  promised the same car.
+- "The claim is exactly-once, so the offer push is too." The push can repeat,
+  and the app and billing must deduplicate.
+- Quoting a design for millions of trips without saying how many location
+  writes per second it must absorb.
 
 ## Key Takeaways
 
 - Separate disposable, high-rate positions from low-rate, must-be-correct
   assignment state.
 - A spatial index narrows candidates. It does not decide ownership.
-- One conditional update in one authoritative database prevents double
+- A conditional claim in one authoritative database prevents double
   assignment, within the limits of that database's failover guarantees.
+- Remember who has been offered a trip, so a silent driver is not asked again.
 - Model the trip as an explicit state machine, so every race has one winner and
   every retry has a defined result.
 - Partition by geography, and design the handoff so authority is briefly
-  absent, never duplicated.
+  absent, never duplicated. The old home marks the driver as moved, not merely
+  offline.
