@@ -76,7 +76,7 @@ flowchart LR
     P0 -.->|"as slots free up"| Next["index 3 ... 99"]
 ```
 
-### At-least-once, not exactly-once
+### Not exactly-once: work can repeat or never run
 
 A Pod can finish its work and die before its success is recorded; a node
 can be partitioned while its Pod keeps running and a replacement starts

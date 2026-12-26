@@ -58,7 +58,7 @@ describing nobody's experience. Percentiles describe the distribution:
 p99 is the value that 99% of requests are at or under. The tail matters
 because one page load often fans out to many calls; with 100 calls each slower than p99 one time in a hundred, and slowness
 independent between calls, about 63% of page loads hit at least one slow
-call. Correlated slowness gives a lower figure (section 01 chapter 2).
+call. Correlated slowness can change the figure (section 01 chapter 2).
 
 **Percentiles cannot be averaged.** The mean of ten Pods' p99 values is
 not the fleet's p99. Histograms solve this: bucket counts add across

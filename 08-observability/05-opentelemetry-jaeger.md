@@ -67,7 +67,7 @@ A Collector pipeline is receivers, then processors, then exporters.
 receivers:
   otlp:
     protocols:
-            grpc:
+      grpc:
         endpoint: ${env:MY_POD_IP}:4317
       http:
         endpoint: ${env:MY_POD_IP}:4318

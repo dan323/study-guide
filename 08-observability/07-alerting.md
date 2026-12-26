@@ -53,7 +53,7 @@ consumes more of the budget, and during a quiet hour less.
 
 ```yaml
 groups:
-    - name: checkout-slo
+  - name: checkout-slo
     rules:
       - record: slo:error_ratio:rate1h
         expr: |
