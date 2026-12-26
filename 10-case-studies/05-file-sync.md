@@ -67,12 +67,15 @@ GET  /v1/notifications                    (long poll or WebSocket)
 {
   "commit_id": "0b8f6c1e-5a43-4d0e-9a57-2f1d7c9e4b10",
   "file_id": "7d9a2f64-1c3b-4e8a-b0d5-6a1f9e2c8d47",
+  "epoch": 1,
   "base_version": 41,
   "chunks": [
     {"sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "length": 4194304}
   ]
 }
 ```
+
+`epoch` names the namespace history that `base_version` came from. It changes only if history is lost (see Failure modes). The `changes` cursor carries it too, and responses return the current one.
 
 Downloads are authorised by file and version, never by chunk hash alone. Otherwise knowing a hash would be enough to fetch the content.
 
@@ -106,21 +109,25 @@ CREATE INDEX ON manifest_chunks (namespace_id, chunk_hash);
 CREATE TABLE files (
   namespace_id bigint NOT NULL, file_id uuid NOT NULL,
   parent_id    uuid    NOT NULL,           -- a fixed root id at the top level
-  name         text    NOT NULL,           -- normalised for case and Unicode
+  name         text    NOT NULL,           -- as the user typed it
+  name_key     text    NOT NULL,           -- name, Unicode-normalised and case-folded
   manifest_id  uuid,                       -- NULL for folders
   version      bigint  NOT NULL,           -- seq of the last change
-  deleted boolean NOT NULL DEFAULT false, PRIMARY KEY (namespace_id, file_id),
+  deleted_at   timestamptz,                -- when trashed, NULL means live
+  PRIMARY KEY (namespace_id, file_id),
   FOREIGN KEY (namespace_id, manifest_id) REFERENCES manifests
 );
-CREATE UNIQUE INDEX ON files (namespace_id, parent_id, name) WHERE NOT deleted;
+CREATE UNIQUE INDEX ON files (namespace_id, parent_id, name_key) WHERE deleted_at IS NULL;
 CREATE TABLE file_versions (
   namespace_id bigint NOT NULL, file_id uuid NOT NULL, version bigint NOT NULL,
   manifest_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  superseded_at timestamptz,               -- when replaced, NULL while current
   PRIMARY KEY (namespace_id, file_id, version),
   FOREIGN KEY (namespace_id, manifest_id) REFERENCES manifests
 );
 CREATE INDEX ON files (namespace_id, manifest_id);
 CREATE INDEX ON file_versions (namespace_id, manifest_id);
+CREATE UNIQUE INDEX ON file_versions (namespace_id, file_id) WHERE superseded_at IS NULL;
 CREATE TABLE journal (
   namespace_id bigint NOT NULL, seq bigint NOT NULL, file_id uuid NOT NULL,
   state        jsonb  NOT NULL,            -- the file's state after this change
@@ -163,7 +170,7 @@ sequenceDiagram
     M-->>C: present, or upload URL per chunk
     C->>S: PUT chunk with signed checksum
     S-->>C: 200 after checksum matches
-    C->>M: commit (commit_id, base_version, manifest)
+    C->>M: commit (commit_id, epoch, base_version, manifest)
     M->>S: HEAD objects of pending chunks
     M->>M: one transaction, chunks ready, version and journal written
     M-->>C: new version and seq
@@ -228,7 +235,7 @@ sequenceDiagram
 
 **Costs:**
 
-- Moving a file between namespaces crosses shards. It becomes a saga (section 02 chapter 5): copy chunks, create in the destination, then delete from the source. A crash can leave the file in both places for a while, never in neither.
+- Moving a file between namespaces crosses shards. It becomes a saga (section 02 chapter 5): copy chunks, create in the destination, then delete from the source **only if the source `version` is still the one copied**. If it changed, bring the destination up to date and try again. If it was deleted meanwhile, keep the destination copy. A crash can leave the file in both places until the saga resumes, never in neither.
 - Each namespace serialises its commits (see below). If a transaction holds the lock for an assumed 5 ms, one namespace takes about 200 commits per second. A bulk import must batch, for example 500 files per commit, which makes the batch atomic but holds the lock longer.
 - One enormous shared folder can be hot. Splitting it would give up its single order.
 
@@ -245,13 +252,14 @@ INSERT INTO commits (namespace_id, commit_id) VALUES ($1, $2)
 -- 0 rows: a retry. ROLLBACK and return the stored result_seq.
 
 UPDATE namespaces SET head_seq = head_seq + 1
- WHERE namespace_id = $1 RETURNING head_seq;              -- call it :seq
+ WHERE namespace_id = $1 AND epoch = $10 RETURNING head_seq;  -- call it :seq
+-- 0 rows: the client's history is stale. ROLLBACK and answer "resync".
 
-UPDATE chunks SET state = 'ready'
- WHERE namespace_id = $1 AND chunk_hash = ANY($9);        -- objects just verified
-SELECT count(*) FROM chunks
- WHERE namespace_id = $1 AND chunk_hash = ANY($3) AND state <> 'ready';
--- nonzero: ROLLBACK
+UPDATE chunks SET state = 'ready'                         -- $9: object keys just verified
+ WHERE namespace_id = $1 AND chunk_hash = ANY($3) AND object_key = ANY($9);
+SELECT state FROM chunks
+ WHERE namespace_id = $1 AND chunk_hash = ANY($3) FOR KEY SHARE;
+-- a row missing for any distinct hash, or not 'ready': ROLLBACK
 
 INSERT INTO manifests VALUES ($1, $4, $5);
 INSERT INTO manifest_chunks
@@ -259,8 +267,11 @@ SELECT $1, $4, t.ord - 1, t.h
   FROM unnest($3::bytea[]) WITH ORDINALITY AS t(h, ord);  -- fails if a chunk row is gone
 
 UPDATE files SET manifest_id = $4, version = :seq
- WHERE namespace_id = $1 AND file_id = $6 AND version = $7 AND NOT deleted;
+ WHERE namespace_id = $1 AND file_id = $6 AND version = $7 AND deleted_at IS NULL;
 -- 0 rows: conflict, ROLLBACK
+
+UPDATE file_versions SET superseded_at = now()            -- retention starts here
+ WHERE namespace_id = $1 AND file_id = $6 AND superseded_at IS NULL;
 
 INSERT INTO file_versions (namespace_id, file_id, version, manifest_id)
 VALUES ($1, $6, :seq, $4);
@@ -271,9 +282,11 @@ VALUES ($1, 'notify', jsonb_build_object('seq', :seq));
 COMMIT;
 ```
 
-This edits an existing file. Creates, renames and deletes have the same frame with a different `files` statement. The `commit_id` record and the change commit or roll back together, so a retry cannot find a marker for work that did not happen (section 05 chapter 3).
+This edits an existing file. Creates, renames and deletes have the same frame with a different `files` statement: a delete sets `deleted_at` (a folder delete does so for every descendant), and restoring from the trash clears it. The `commit_id` record and the change commit or roll back together, so a retry cannot find a marker for work that did not happen (section 05 chapter 3).
 
 The `UPDATE namespaces` row lock is held until commit. Therefore `seq` values within a namespace become visible in increasing order with no later-filled gaps, and a cursor never skips an entry. A database sequence would not give this: a transaction holding number 41 can commit after 42 is already visible. Nothing orders changes **across** namespaces.
+
+The chunk rows need care too. `HEAD` runs before the transaction, and meanwhile the sweeper (below) can delete an expired `pending` row and a new `prepare` can recreate it with a new `object_key`. Matching the verified keys leaves that new row `pending`, so the commit rolls back. `FOR KEY SHARE` stops the rows that passed the check from being deleted before the commit ends.
 
 `base_version` is optimistic locking (section 03 chapter 3). When it fails, the client compares:
 
@@ -281,7 +294,7 @@ The `UPDATE namespaces` row lock is held until commit. Therefore `seq` values wi
 |---|---|
 | Only name or parent changed | Retry the content commit on the new version |
 | Content changed | Keep the server's file, commit the local one as "report (conflicted copy, laptop).docx" |
-| File deleted, local copy edited | Restore it as a new commit, because losing an edit is worse than an unwanted file |
+| File deleted, local copy edited | Restore it with the edit as a new commit (a new file if already purged), because losing an edit is worse than an unwanted file |
 | Another file took the same name (unique index violation) | Save under a conflict name |
 
 <a id="fig-cs-sync-conflict"></a>
@@ -307,15 +320,32 @@ Do not pick a winner by modification time, since device clocks disagree (section
 Two more details:
 
 - **Folder cycles.** Concurrently moving A into B and B into A passes both version checks. Inside the transaction, after taking the namespace lock, walk the new parent's ancestors and reject the move if the moved folder is among them. The lock makes this check safe.
-- **Client apply.** Download to a temporary file and rename it into place. Before replacing, move the old file aside and confirm it still matches the last synced hash, otherwise keep it as a conflict copy. This narrows, but does not close, the race with a program still writing through an open handle. Advance the cursor only after applying, and ignore entries whose version is not newer than the local one, so re-applying is harmless.
+- **Client apply.** Download to a temporary file and rename it into place. Before replacing, move the old file aside and confirm it still matches the last synced hash, otherwise keep it as a conflict copy. This narrows, but does not close, the race with a program still writing through an open handle. Advance the cursor only after applying, and ignore entries whose version is not newer than the local one within the same epoch, so re-applying is harmless.
 
 ### Safe garbage collection
 
 Deleting a file must not delete chunks that another version uses, or that an upload in progress is about to use. A reference counter can drift with one missed or doubled update, and a drift downwards destroys data. Instead, derive liveness from the references themselves and let the database enforce it.
 
-1. A job removes `file_versions` rows older than 30 days, except each live file's current version, and purges files deleted more than 30 days ago.
+1. A job removes versions replaced more than 30 days ago, and purges files that have been in the trash for more than 30 days (SQL below).
 2. Manifests referenced by no file and no version are deleted, which cascades to `manifest_chunks`. The foreign keys from `files` and `file_versions` stop a concurrent restore from losing its manifest.
-3. A sweeper removes chunk rows that are unreferenced and past `protect_until`:
+3. A sweeper removes chunk rows that are unreferenced and past `protect_until`.
+
+The age that matters in step 1 is time since replacement or deletion, not since creation. A version saved a year ago and overwritten a minute ago must survive another 30 days:
+
+```sql
+DELETE FROM file_versions                  -- current versions have NULL and never match
+ WHERE namespace_id = $1 AND superseded_at < now() - interval '30 days';
+
+WITH purged AS (
+  DELETE FROM files
+   WHERE namespace_id = $1 AND deleted_at < now() - interval '30 days'
+  RETURNING namespace_id, file_id
+)
+DELETE FROM file_versions v USING purged p
+ WHERE v.namespace_id = p.namespace_id AND v.file_id = p.file_id;
+```
+
+The sweeper in step 3, one chunk at a time:
 
 ```sql
 WITH gone AS (
@@ -358,7 +388,7 @@ Deduplicating **across users** tells the uploader something about strangers. If 
 
 This design deduplicates **only inside a namespace**. Anyone allowed to call `prepare` there can already read its files, so "present" reveals little beyond that (a purged but unswept chunk is the exception). The price is the storage difference in the estimate.
 
-Convergent encryption (deriving the key from the content) allows deduplication of ciphertext but still lets anyone who can guess the plaintext confirm it. Envelope encryption with per-namespace keys (section 09 chapter 5) fits namespace-scoped deduplication.
+Convergent encryption (deriving the key from the content) allows deduplication of ciphertext but still lets anyone who can guess the plaintext confirm it. Envelope encryption (data encrypted with data keys, which are wrapped by a per-namespace master key) fits namespace-scoped deduplication, because everyone who shares a chunk is already allowed to decrypt it.
 
 ## Failure modes
 
@@ -367,7 +397,7 @@ Convergent encryption (deriving the key from the content) allows deduplication o
 | Client dies mid-upload | Pending rows and some objects, no visible version | Resume with `prepare`, or expire and sweep |
 | Commit response lost | Client does not know the outcome | Retry with the same `commit_id` |
 | Metadata shard primary dies | Its namespaces cannot commit | Fail over to a synchronous replica |
-| Failover or restore loses commits | Clients hold cursors for history that no longer exists, and `seq` values get reused | Bump `epoch`, which is part of the cursor, and force resync |
+| Failover or restore loses commits | Clients hold cursors for history that no longer exists, and `seq` values get reused | Before accepting writes, set `epoch` to a value never used before. Cursors and commits with the old one are rejected, which forces a resync |
 | Gateway or relay down | Changes arrive late | Periodic poll, and the relay resumes from the outbox |
 | Object storage unavailable | No transfers, renames and deletes still work | Clients queue and retry with jitter |
 | Cursor older than `log_floor` | Incremental sync impossible | Full resync (below) |
@@ -375,6 +405,8 @@ Convergent encryption (deriving the key from the content) allows deduplication o
 | Buggy client or ransomware rewrites files | Bad versions sync everywhere | Version history, bulk restore, mass-change detection |
 
 A full resync reads `head_seq` as S, pages through `files`, then applies journal entries after S. The listing is not a single snapshot, but the replay brings it up to date because each entry carries the resulting state and version. It only works if pruning keeps entries after S until the listing finishes, and the client never deletes unsynced local edits while resyncing.
+
+After an epoch change there is one more rule: the client's stored version numbers mean nothing, so it discards them and compares content hashes. A local file that differs from the server's may be the only copy of a lost commit, so it is kept as a conflicted copy. A local file the server does not list is uploaded rather than deleted, at the price of sometimes bringing back a deleted file.
 
 ## Rejected options
 
@@ -396,6 +428,15 @@ A full resync reads `head_seq` as S, pages through `files`, then applies journal
 - **Data residency?** Pin each namespace's metadata and chunks to a region, and treat cross-region moves like cross-shard moves.
 - **Mostly media that never changes?** Content-defined chunking buys little, so fixed-size chunks and colder storage classes matter more.
 
+## Common Interview Questions
+
+- Why split files into content-defined chunks, and when does that not help?
+- How does a device learn what changed, and why is the notification only a hint?
+- What happens when two devices edit the same file offline?
+- How do you make a commit safe to retry after a lost response?
+- How do you delete unused chunks while uploads are running, and when does the 30-day retention clock start?
+- Why deduplicate only inside a namespace, and what does that cost?
+
 ## Common Mistakes
 
 - Sending file bytes through application servers.
@@ -406,11 +447,18 @@ A full resync reads `head_seq` as S, pages through `files`, then applies journal
 - Deleting chunks as soon as a file is deleted, or relying on a reference count with no protection for in-flight uploads.
 - Proposing global deduplication without mentioning what it leaks.
 
+## Red Flags
+
+- "The newest modification time wins." It trusts device clocks and silently drops edits.
+- "A background job deletes versions older than 30 days." Age since creation can purge a version a minute after it was overwritten.
+- "After restoring a backup, clients just carry on." Version numbers get reused, so a stale `base_version` can overwrite other content.
+- "The upload succeeded, so the chunk is there." The server has to verify the exact object it marks `ready`.
+
 ## Key Takeaways
 
 - Separate immutable bytes (chunks in object storage) from mutable names (a transactional database).
-- A version becomes visible in one transaction, after its bytes are verified.
+- A version becomes visible in one transaction, after the exact objects it relies on are verified.
 - Order changes per namespace, sync from a cursor, and treat notifications as hints.
-- Detect conflicts with a base version and keep both results.
-- Garbage collection is where data is lost: derive liveness from references, protect in-flight uploads, delay physical deletion.
+- Detect conflicts with a base version, valid only within one history epoch, and keep both results.
+- Garbage collection is where data is lost: start retention clocks at replacement or deletion, derive liveness from references, protect in-flight uploads, delay physical deletion.
 - Deduplication scope is a security decision as much as a cost decision.
