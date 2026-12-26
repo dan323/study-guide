@@ -68,7 +68,9 @@ Concurrency, by Little's law with an assumed 200 ms provider call:
 non-blocking I/O, not a very large fleet.
 
 Storage: 60.5 million delivery records a day x 1 KB (assumed) = about 60 GB a
-day. With 30 days retained and three copies, about 1.8 TB x 3 = 5.4 TB.
+day. With 30 days retained and three copies, about 1.8 TB x 3 = 5.4 TB. This
+excludes campaigns: one push and email campaign of the size above adds 85
+million delivery records, about 85 GB, or 255 GB with three copies.
 
 Database writes during a campaign:
 
@@ -78,8 +80,10 @@ Database writes during a campaign:
   `planned`: 6,900 x 2 = about 13,800/s.
 - An email campaign running alongside, at the 600/s set in round 1, adds
   600 x 5 = 3,000/s.
+- Each claim also share-locks the parent notification row, and PostgreSQL
+  writes a row lock into the row and the WAL: 10,400 + 600 = 11,000/s.
 
-That is about **48,000 row writes/s**. We assume one relational primary is
+That is about **59,000 row writes/s**. We assume one relational primary is
 comfortable at about 10,000/s for this workload.
 
 ## API and data model
@@ -216,11 +220,13 @@ message waits in that queue, say 30 seconds for urgent classes and 5 minutes
 for bulk, so queued work is not published again. It is never set earlier than
 `not_before`. Instead of republishing, the sweeper marks a `pending` delivery
 `expired` if it is past `expires_at`, or `cancelled` if its notification was
-cancelled.
+cancelled. It runs every second, so that a short retry delay is not stretched
+by the wait for the next sweep.
 
 The planner locks the notification row (`SELECT ... FOR UPDATE`), checks it is
 still `accepted`, inserts deliveries with `ON CONFLICT DO NOTHING` and marks it
-`planned`, all in one transaction. After commit it publishes the IDs of
+`planned`, all in one transaction. If `expires_at` has passed, it marks the
+notification `expired` instead and inserts no deliveries. After commit it publishes the IDs of
 deliveries that are due now. The sweeper publishes the rest when their time
 comes, and covers a crash in between.
 
@@ -287,11 +293,11 @@ higher contracted limit.
 
 ### Round 2: the database becomes the limit
 
-The campaign's 48,000 row writes/s is nearly five times our assumed primary
+The campaign's 59,000 row writes/s is nearly six times our assumed primary
 budget.
 
 **Fix: shard by `user_id`** (section 01 chapter 8). Eight shards carry about
-6,000 writes/s each if users spread evenly. Each user's notifications,
+7,400 writes/s each if users spread evenly. Each user's notifications,
 deliveries and preferences sit on one shard, so planning and deduplication stay
 single-shard transactions. Queue messages carry `user_id` to route the worker.
 
@@ -299,7 +305,10 @@ single-shard transactions. Queue messages carry `user_id` to route the worker.
 aggregate across shards, and the suppression list needs its own store. Provider
 callbacks must find the shard: attach `user_id` and `delivery_id` as custom
 metadata where the provider echoes it, otherwise keep a lookup table keyed by
-provider and message ID.
+provider and message ID. A send that timed out returned no provider message
+ID. Unless the provider echoes the metadata, or lets us choose the message ID
+and we record it in the lookup table before the call, a callback for that send
+cannot be matched, and the row stays `unknown` until retention removes it.
 
 ### Round 3: providers throttle and fail
 
@@ -310,8 +319,9 @@ provider account (section 05 chapter 6). On 429, honour `Retry-After`. FCM's
 guidance is to wait 60 seconds if the header is absent.
 
 **Retries.** Use exponential backoff with jitter, stored as `not_before` with
-state back to `pending`, not a sleeping worker. Stop at `expires_at` or at the
-attempt limit. Permanent
+state back to `pending`, not a sleeping worker. Set `republish_at` to the same
+time, so the sweeper publishes the retry when the delay ends. Stop at
+`expires_at` or at the attempt limit. Permanent
 errors (invalid number, unregistered device token) go to `failed` without
 retry, and the token or address is invalidated. Unparseable queue messages go
 to a dead letter queue (section 02 chapter 4).
@@ -446,7 +456,7 @@ hides many duplicates but is not a delivery guarantee.
 
 A queue delay is a poor schedule: it is hard to query, cancel or change, and
 many brokers cap it. Keep the schedule in the database. Each shard's scheduler
-takes due rows:
+takes due rows, with `$1` as the list of bulk categories:
 
 ```sql
 WITH due AS (
@@ -457,7 +467,10 @@ WITH due AS (
   FOR UPDATE SKIP LOCKED
 )
 UPDATE notification n
-SET state = 'accepted', republish_at = now() + interval '30 seconds'
+SET state = 'accepted',
+    republish_at = now() + CASE WHEN n.category = ANY($1)
+                                THEN interval '5 minutes'
+                                ELSE interval '30 seconds' END
 FROM due
 WHERE n.user_id = due.user_id AND n.notification_id = due.notification_id
 RETURNING n.user_id, n.notification_id;
