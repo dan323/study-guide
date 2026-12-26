@@ -558,22 +558,6 @@ lost window is shorter than the rewind.
 | Synchronous fan-out in the post request | Post latency grows with follower count | Groups with a small hard member limit |
 | Delete by rewriting every feed | As expensive as the fan-out, and races with it | A requirement to physically purge IDs, run as an extra cleanup job |
 
-## Staff-level Follow-ups
-
-- **Ranked feed.** The merge becomes candidate generation, followed by
-  scoring. Cursors by post ID stop working, so store a short-lived ranked
-  snapshot and page through it.
-- **Multiple regions.** Each region keeps its own feeds, built from
-  replicated post events. A follower abroad sees a post later, and
-  read-your-writes needs the author pinned to a home region.
-- **Edits.** Feeds hold IDs, so only the post and its cached copies change.
-- **Private accounts and blocks.** Check at hydration. A feed entry is
-  never proof of permission.
-- **10 times the read traffic.** More timeline servers and feed replicas.
-  The write path is unaffected.
-- **A 1 second freshness target.** Lower the threshold, shorten cache
-  TTLs, and reserve more spare fan-out capacity, all of which cost money.
-
 ## Common Interview Questions
 
 - **Push or pull?** Per author: push for ordinary accounts, pull for large
@@ -590,6 +574,22 @@ lost window is shorter than the rewind.
   becomes a tombstone, and hydration drops the ID. Feeds are not rewritten.
 - **How do you count likes on a viral post?** One row per like, spread over
   buckets by user, with an eventually consistent sum of bucket counts.
+
+## Staff-level Follow-ups
+
+- **Ranked feed.** The merge becomes candidate generation, followed by
+  scoring. Cursors by post ID stop working, so store a short-lived ranked
+  snapshot and page through it.
+- **Multiple regions.** Each region keeps its own feeds, built from
+  replicated post events. A follower abroad sees a post later, and
+  read-your-writes needs the author pinned to a home region.
+- **Edits.** Feeds hold IDs, so only the post and its cached copies change.
+- **Private accounts and blocks.** Check at hydration. A feed entry is
+  never proof of permission.
+- **10 times the read traffic.** More timeline servers and feed replicas.
+  The write path is unaffected.
+- **A 1 second freshness target.** Lower the threshold, shorten cache
+  TTLs, and reserve more spare fan-out capacity, all of which cost money.
 
 ## Common Mistakes
 
