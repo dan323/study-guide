@@ -134,7 +134,7 @@ flowchart LR
 
 **Cost.** Servers disagree for a few seconds after a change, and a server that stops applying deltas silently breaks "pause". To detect that, the source writes a timestamped heartbeat into the outbox every second, so it travels the same path as the changes: database, relay, log, server. A server whose newest applied heartbeat is more than 5 seconds old fails its health check, which with 1-second checks and two failures takes it out of rotation inside the 10-second requirement. Consumer offset lag is not enough, because a stalled relay shows an offset lag of zero.
 
-The load balancer, not the server, makes the final decision. It fails open: if ejecting the unhealthy servers would leave less than a set fraction of the fleet (say 70%), it keeps sending them traffic and raises an alert. A server cannot tell whether only it is behind or everyone is. During such a fleet-wide stall, urgent pauses travel on a separate kill list that the console writes directly and every ad server polls every few seconds.
+The load balancer, not the server, makes the final decision. It fails open: if ejecting the unhealthy servers would leave less than a set fraction of the fleet (say 70%), it keeps sending them traffic and raises an alert. A server cannot tell whether only it is behind or everyone is. A pause must still arrive during such a fleet-wide stall, so the console writes every pause, besides the normal path, to a separate kill list that every ad server polls every 5 seconds. An entry stays until the campaign is resumed.
 
 ### Round 2: the budget row becomes a hot spot
 
@@ -175,11 +175,13 @@ return 1
 
 **If the reservation fails.** The script returns 0 when the budget is used up or the hash is missing, and the call can time out. In both cases the ad server drops every ad of that campaign and tries the next-ranked candidate, with its price recomputed against the one below it. It makes at most three attempts within the latency budget, then returns 204. A single timeout never means "serve without a hold". The reservation may still have succeeded, and that orphaned hold simply expires. Only a shard that a circuit breaker has declared down gets the degraded mode in the failure table.
 
-**Releasing holds follows billing progress, not the clock.** A billing transaction can be minutes or hours behind. If holds expired on wall-clock time while their events waited in a queue, the same money could be reserved again and again. So each collector writes a marker to every partition of the event log every second: "I have forwarded every event I accepted before time T." A collector that is spooling to disk cannot move T past its oldest unsent event. A billing consumer publishes a partition's **billing watermark**, the lowest T over all registered collectors, only after everything before those markers is committed to the ledger and settled in Redis (or, for an unreachable Redis shard, left to its rebuild). A new collector joins the registry before it accepts traffic. A second script releases a hold only when its expiry time is older than the lowest watermark of the campaign's partitions. If any part of the path stalls, holds stay, `settled + held` reaches the cap and the campaign stops. The pacer also lowers participation, and never raises it, while the watermark is more than a minute old. A collector that is gone for good must be removed from the registry by an operator, or the watermark never moves again.
+**Releasing holds follows billing progress, not the clock.** A billing transaction can be minutes or hours behind. If holds expired on wall-clock time while their events waited in a queue, the same money could be reserved again and again. So each collector writes a marker to every partition of the event log every second: "I have forwarded every event I accepted before time T." A collector that is spooling to disk cannot move T past its oldest unsent event. A billing consumer publishes a partition's **billing watermark**, the lowest T over all registered collectors, only after everything before those markers is committed to the ledger and settled in Redis. Two kinds of event count as done without that. If Redis cannot be reached, the consumer first records in the ledger which campaigns and dates are still unsettled. An event that is dead-lettered or diverted to manual review counts once it is durably set aside. A new collector joins the registry before it accepts traffic. The pacer runs a second script that releases a hold only when its expiry time is older than the lowest watermark of the campaign's partitions, and subtracts only an amount it finds in the holds hash. It reads the watermark first, then the unsettled records, rebuilds those campaigns (below), deletes the records it read, and only then releases. If any part of the path stalls, holds stay, `settled + held` reaches the cap and the campaign stops. The pacer also lowers participation, and never raises it, while the watermark is more than a minute old.
+
+**One collector can stall every campaign**, because every collector writes to every partition and the watermark is a minimum. So a collector that shuts down (scale-in, redeploy) first drains its spool and writes a final "leaving" marker to every partition. A consumer stops counting it on a partition only after processing that marker, and its registry entry is deleted once all partitions have. Alert when a single collector holds the minimum back. A dead one has no automatic bound: the wait lasts until it is restarted or an operator removes it from the registry, so give that alert a short response time. Removing a collector whose disk still holds events releases holds before those events are billed. When they are forwarded, the ledger still deduplicates and caps them, but the money may already have been spent again: over-delivery.
 
 After a billing transaction commits, a third script releases the matching holds and sets `settled` to the larger of its current value and the `gross_micros` the transaction returned, so running it again is harmless.
 
-**Creating and changing budgets.** The pacer creates the next day's `campaign_day` rows and then their `budget` hashes before the day begins. A new campaign or a mid-day cap change goes into the campaign database with an outbox record that carries a version number, like any other configuration change. A budget applier consumes it in this order:
+**Creating and changing budgets.** The pacer creates the next day's `campaign_day` rows and then their `budget` hashes before the day begins. It inserts each row with the current budget and its version (`ON CONFLICT DO NOTHING`), then reads the campaign database again and applies anything newer with the upsert below, so a change made during the copy is not lost. A new campaign or a mid-day cap change goes into the campaign database with an outbox record that carries a version number, like any other configuration change. A budget applier consumes it and, for today's budget date and every later one that already has a row, works in this order:
 
 1. Upsert `campaign_day` on the ledger shard, ignoring a version older than the stored one.
 2. Set `cap` in Redis from the stored row, again only if the version is not older. It leaves `settled` and `held` alone, except that a missing hash is built with the rebuild script.
@@ -196,14 +198,20 @@ WHERE d.cap_version < EXCLUDED.cap_version;
 
 A lowered cap therefore stops new holds within seconds, and a raised cap lets delivery resume.
 
-**Rebuilding.** The three keys can be lost independently, for example by eviction (so run this Redis with `noeviction`). A rebuild that set `held` to 0 while old holds survived would drive `held` negative when they were later released, and admit more than the cap. The rebuild script therefore discards the holds and the hash counters in one atomic step. The pacer runs it when the hash is missing or incomplete, and for every campaign on a shard that has been unreachable:
+**Rebuilding.** The three keys can be lost independently, for example by eviction (so run this Redis with `noeviction`). The rebuild script keeps every hold that survived, recomputes `held` as their sum, and restores any missing `expiry` entry with a fresh expiry time, all in one atomic step. Setting `held` to 0 would let later releases drive it negative, and discarding the holds would let the same money be reserved again. The pacer runs it when the hash is missing or incomplete, for every campaign on a shard that has been unreachable, and for every unsettled record:
 
 ```lua
 -- KEYS: budget:{c123}:DATE, holds:{c123}:DATE, expiry:{c123}:DATE
--- ARGV: cap_micros, cap_version, gross_micros  (all read from the ledger)
+-- ARGV: cap_micros, cap_version, gross_micros (all read from the ledger),
+--       expires_at_ms for restored expiry entries
 local b = redis.call('HMGET', KEYS[1], 'cap_version', 'settled')
-redis.call('UNLINK', KEYS[2], KEYS[3])
-redis.call('HSET', KEYS[1], 'held', 0,
+local holds = redis.call('HGETALL', KEYS[2])
+local held = 0
+for i = 1, #holds, 2 do
+  held = held + tonumber(holds[i + 1])
+  redis.call('ZADD', KEYS[3], 'NX', ARGV[4], holds[i])
+end
+redis.call('HSET', KEYS[1], 'held', held,
            'settled', math.max(tonumber(b[2]) or 0, tonumber(ARGV[3])))
 if not b[1] or tonumber(b[1]) <= tonumber(ARGV[2]) then
   redis.call('HSET', KEYS[1], 'cap', ARGV[1], 'cap_version', ARGV[2])
@@ -211,7 +219,7 @@ end
 return 1
 ```
 
-The discarded holds were for ads already served, so a rebuild can cause some over-delivery.
+A surviving hold may belong to an event that is already billed. It is then counted twice until it is released, which errs towards under-delivery. A lost hold cannot be recovered and can cause over-delivery. The script's run time grows with the number of holds, possibly more than a million for the hottest campaign, and it blocks that Redis shard while it runs. This is tolerable only because rebuilds are rare.
 
 <a id="fig-cs-ads-hold"></a>
 **Figure 10.8.3: a hold at serve time, then charge and settlement after the billable event**
@@ -290,7 +298,7 @@ RETURNING d.campaign_id, d.gross_micros;
 COMMIT;
 ```
 
-The batch above holds the same click twice and adds it once. Commit the Kafka offset only after the database commit and the Redis settlement. If Redis stays unreachable past a limit, commit anyway, because the pacer rebuilds that shard from the ledger. A crash before the offset commit redelivers the batch, the inserts conflict and nothing is added. No separate "seen" marker exists that could be written without the money. Since the redelivered batch returns no rows, the consumer then reads `gross_micros` to redo the Redis settlement.
+The batch above holds the same click twice and adds it once. Commit the Kafka offset only after the database commit and the Redis settlement. If Redis stays unreachable past a limit, record the batch's campaigns and dates as unsettled in the ledger and then commit the offset anyway, because the pacer rebuilds them from the ledger. This also covers a consumer that alone has lost its connection to the shard. A crash before the offset commit redelivers the batch, the inserts conflict and nothing is added. No separate "seen" marker exists that could be written without the money. A redelivered batch need not have the same boundaries, so after every commit the consumer reads `gross_micros` for each campaign and date in the batch that the `UPDATE` did not return, and settles those too.
 
 Details that decide whether this is right:
 
@@ -329,7 +337,8 @@ The model is now part of billing and pacing: if predicted CTR is twice the real 
 | Kafka unavailable to a collector | Spool to local disk, redirect the click anyway, forward later. The watermark stops advancing, so holds are kept and the pacer slows down | The user is not blocked and budgets are not reserved twice. Events on a lost disk are lost revenue |
 | Billing consumer crashes | Batch is redelivered | The unique key absorbs it |
 | Ledger shard down | Consumers stop and lag grows. Their watermark freezes, so holds are not released, campaigns near their cap stop and the pacer lowers participation | Events wait in the log. Retention must exceed the worst outage |
-| Unparseable event | Dead letter topic with alert (section 02 chapter 4) | Other events continue. It must be replayed, or money is lost |
+| Unparseable event, or one older than the retained partitions | Dead letter topic or manual review, with alert (section 02 chapter 4). The watermark advances past it | Other campaigns are not stalled. Its hold can be released before it is billed, which risks over-delivery until it is replayed, and an event never billed is lost revenue |
+| One collector dead or cut off from Kafka | The watermark stops on every partition, so no holds are released and the pacer slows all campaigns. Alert, then restart it or remove it from the registry | Under-delivery until someone acts, never over-billing |
 
 ## Rejected options
 
@@ -371,7 +380,7 @@ The model is now part of billing and pacing: if predicted CTR is twice the real 
 
 - Holds that expire on a timer while the events they cover are still waiting to be billed.
 - Every ad server ejecting itself when configuration lags, so a stalled source takes down all serving.
-- Rebuilding the budget counters while keeping old holds, so later releases drive them negative.
+- Rebuilding the budget counters without regard to the surviving holds: resetting `held` to zero drives it negative later, and discarding the holds reserves the same money twice.
 - "The budget is in Redis" with no answer for how a cap change or a new campaign reaches it.
 
 ## Key Takeaways
