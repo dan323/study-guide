@@ -120,7 +120,6 @@ nav:
       - 11-staff-interview/07-organizational-design-technical-vision.md
   - Reference:
       - Glossary: GLOSSARY.md
-      - Roadmap: ROADMAP.md
       - Figure Index: 12-figure-index/README.md
 
 theme:

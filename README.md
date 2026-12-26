@@ -81,7 +81,6 @@ flowchart TD
 | `11-staff-interview/`     | What differentiates a Staff interview from a Senior interview: architecture reviews, driving consensus, tradeoff communication, migrations, incident response, postmortems, org design                                                                                   |
 | `12-figure-index/`        | Code examples and diagrams (captioned examples only for case studies), indexed by language (for examples) and by section (for diagrams), with hyperlinks back to each one                                                                                                                       |
 
-See [ROADMAP.md](ROADMAP.md) for what is written, in progress, and planned.
 See [GLOSSARY.md](GLOSSARY.md) for terminology introduced across chapters.
 See [12-figure-index/README.md](12-figure-index/README.md) for the
 index of code examples and diagrams.
@@ -98,9 +97,3 @@ index of code examples and diagrams.
   implied.
 - Every chapter ends with **Common Interview Questions**, **Staff-level
   Follow-ups**, **Common Mistakes**, **Red Flags**, and **Key Takeaways**.
-
-## Status
-
-This handbook is under active construction. Chapters are added one at a
-time, in depth, rather than stubbed out in bulk. Track progress in
-[ROADMAP.md](ROADMAP.md).
