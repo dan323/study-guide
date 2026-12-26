@@ -66,21 +66,21 @@ flowchart TD
 
 ## Repository structure
 
-| Directory | Subject |
-|---|---|
-| `01-distributed-systems/` | Processes, threads, networking, failure models, CAP/PACELC, consensus, replication, partitioning, clocks |
-| `02-messaging/` | Queues, pub/sub, Kafka, RabbitMQ, SQS, delivery semantics, outbox/inbox/saga, CQRS, event sourcing |
-| `03-databases/` | ACID/BASE, MVCC, isolation levels, locking, replication, partitioning, PostgreSQL, Redis, Elasticsearch, MongoDB, Cassandra, ClickHouse |
-| `04-networking/` | TCP/UDP, TLS, HTTP/1.1/2/3, gRPC, REST, DNS, CDN, load balancers, reverse proxies, connection pooling |
-| `05-system-design/` | Interview methodology, capacity estimation, API design, caching, rate limiting, circuit breakers, deployment strategies |
-| `06-cloud/` | AWS primitives: IAM, EC2, S3, RDS/Aurora, Lambda, SQS/SNS, Kinesis, CloudFront, ECS/EKS — followed by GCP and Azure chapters mapping the same concepts onto each platform's equivalents and naming |
-| `07-kubernetes/` | Pods, Deployments, Services, Ingress, StatefulSets, DaemonSets, Jobs, volumes, autoscaling, networking |
-| `08-observability/` | Logging, metrics, tracing, Prometheus, Grafana, OpenTelemetry, Jaeger, SLIs/SLOs/SLAs |
-| `09-security/` | OAuth, OIDC, JWT, mTLS, secrets management, encryption, PCI, GDPR, authn/authz |
-| `10-case-studies/` | Full system designs: a microblogging/social feed platform, a mobile messaging platform, a ride-hailing platform, a video-sharing platform, a cloud file storage/sync platform, expense management, payments, ad platform, notifications, metrics platform, feature flags |
-| `11-staff-interview/` | What differentiates a Staff interview from a Senior interview: architecture reviews, driving consensus, tradeoff communication, migrations, incident response, postmortems, org design |
-| `12-figure-index/` | Every code example and diagram in the handbook, indexed by language (for examples) and by section (for diagrams), with hyperlinks back to each one |
-| `assets/` | Shared diagrams and images referenced by chapters |
+| Directory                 | Subject                                                                                                                                                                                                                                                                  |
+|---------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `01-distributed-systems/` | Processes, threads, networking, failure models, CAP/PACELC, consensus, replication, partitioning, clocks                                                                                                                                                                 |
+| `02-messaging/`           | Queues, pub/sub, Kafka, RabbitMQ, SQS, delivery semantics, outbox/inbox/saga, CQRS, event sourcing                                                                                                                                                                       |
+| `03-databases/`           | ACID/BASE, MVCC, isolation levels, locking, replication, partitioning, PostgreSQL, Redis, Elasticsearch, MongoDB, Cassandra, ClickHouse                                                                                                                                  |
+| `04-networking/`          | TCP/UDP, TLS, HTTP/1.1/2/3, gRPC, REST, DNS, CDN, load balancers, reverse proxies, connection pooling                                                                                                                                                                    |
+| `05-system-design/`       | Interview methodology, capacity estimation, API design, caching, rate limiting, circuit breakers, deployment strategies                                                                                                                                                  |
+| `06-cloud/`               | AWS primitives: IAM, EC2, S3, RDS/Aurora, Lambda, SQS/SNS, Kinesis, CloudFront, ECS/EKS — followed by GCP and Azure chapters mapping the same concepts onto each platform's equivalents and naming                                                                       |
+| `07-kubernetes/`          | Pods, Deployments, Services, Ingress, StatefulSets, DaemonSets, Jobs, volumes, autoscaling, networking                                                                                                                                                                   |
+| `08-observability/`       | Logging, metrics, tracing, Prometheus, Grafana, OpenTelemetry, Jaeger, SLIs/SLOs/SLAs                                                                                                                                                                                    |
+| `09-security/`            | OAuth, OIDC, JWT, mTLS, secrets management, encryption, PCI, GDPR, authn/authz                                                                                                                                                                                           |
+| `10-case-studies/`        | Full system designs: a microblogging/social feed platform, a mobile messaging platform, a ride-hailing platform, a video-sharing platform, a cloud file storage/sync platform, expense management, payments, ad platform, notifications, metrics platform, feature flags |
+| `11-staff-interview/`     | What differentiates a Staff interview from a Senior interview: architecture reviews, driving consensus, tradeoff communication, migrations, incident response, postmortems, org design                                                                                   |
+| `12-figure-index/`        | Every code example and diagram in the handbook, indexed by language (for examples) and by section (for diagrams), with hyperlinks back to each one                                                                                                                       |
+| `assets/`                 | Shared diagrams and images referenced by chapters                                                                                                                                                                                                                        |
 
 See [ROADMAP.md](ROADMAP.md) for what is written, in progress, and planned.
 See [GLOSSARY.md](GLOSSARY.md) for terminology introduced across chapters.

@@ -88,8 +88,6 @@ nav:
       - 08-observability/05-opentelemetry-jaeger.md
       - 08-observability/06-slis-slos-slas.md
       - 08-observability/07-alerting.md
-  - Interview Prep:
-      - interview-prep/README.md
   - Glossary: GLOSSARY.md
   - Roadmap: ROADMAP.md
   - Figure Index: 12-figure-index/README.md

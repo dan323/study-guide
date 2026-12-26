@@ -31,7 +31,6 @@ CONTENT_PATHS=(
   07-kubernetes
   08-observability
   12-figure-index
-  interview-prep/README.md
 )
 
 echo "==> Staging content into ${STAGE_DIR}/"
