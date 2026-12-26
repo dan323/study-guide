@@ -3,14 +3,14 @@
 #
 # The chapters live at the repo root (01-distributed-systems/, GLOSSARY.md,
 # README.md, ...) so that they render nicely when browsed on GitHub directly.
-# MkDocs requires its `docs_dir` to be a real subdirectory distinct from the
+# ProperDocs requires its `docs_dir` to be a real subdirectory distinct from the
 # build output, so this script stages a copy of the content into .site-src/
-# (gitignored) and points MkDocs at that staging directory instead of moving
+# (gitignored) and points ProperDocs at that staging directory instead of moving
 # any source files.
 #
 # Usage:
 #   scripts/build_site.sh          # build the site into ./site
-#   scripts/build_site.sh --serve  # stage content and run `mkdocs serve`
+#   scripts/build_site.sh --serve  # stage content and run `properdocs serve`
 
 set -euo pipefail
 
@@ -57,11 +57,11 @@ if [ -d assets ]; then
 fi
 
 if [ "${1:-}" = "--serve" ]; then
-  echo "==> Serving with mkdocs (live reload)"
-  exec mkdocs serve
+  echo "==> Serving with properdocs (live reload)"
+  exec properdocs serve
 fi
 
-echo "==> Building static site with mkdocs"
-mkdocs build --strict
+echo "==> Building static site with properdocs"
+properdocs build --strict
 
 echo "==> Done. Output in ./site"
