@@ -93,7 +93,17 @@ HTTP endpoints cover catch-up and history:
 
 ```
 GET /v1/sync?after_inbox_seq=90000&limit=500
+GET /v1/conversations
 GET /v1/conversations/{id}/messages?after_seq=4100&limit=100
+```
+
+A sync response carries the next inbox entries and, for large groups
+(Deep dive), the latest `seq` of each, so the device does not need to know
+about a group in advance. `GET /v1/conversations` lists the user's current
+conversations.
+
+```json
+{"entries": [], "inbox_head": 90320, "large_groups": [{"conversation_id": "c_12", "head_seq": 5520}]}
 ```
 
 The message store, sharded by `conversation_id`, so all three tables for
@@ -102,7 +112,8 @@ one conversation live on one shard:
 ```sql
 CREATE TABLE conversations (
   conversation_id BIGINT PRIMARY KEY,
-  last_seq        BIGINT NOT NULL DEFAULT 0
+  last_seq        BIGINT NOT NULL DEFAULT 0,
+  is_large        BOOLEAN NOT NULL DEFAULT false   -- see Deep dive
 );
 
 CREATE TABLE members (
@@ -120,18 +131,20 @@ CREATE TABLE messages (
   sender_device_id BIGINT NOT NULL,
   client_msg_id    UUID   NOT NULL,
   body             TEXT   NOT NULL,
+  fanout_large     BOOLEAN NOT NULL,   -- is_large when this seq was assigned
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (conversation_id, seq),
   UNIQUE (conversation_id, sender_device_id, client_msg_id)
 );
 ```
 
-IDs such as `c_81` are the external string form of these numbers. Two other
+IDs such as `c_81` are the external string form of these numbers. Three other
 stores appear later:
 
 | Store | Key | Value |
 |---|---|---|
-| User inbox | `(user_id, inbox_seq)` | kind (message, receipt, read state), `conversation_id`, message or cursor position |
+| User inbox | `(user_id, inbox_seq)` | kind (message, receipt, read state, membership, group mode), `conversation_id`, message or cursor position |
+| Membership index | `(user_id, conversation_id, joined_seq)` | `left_seq`, `is_large`, `mode_seq` |
 | Receipt cursors | `(conversation_id, user_id)` | `delivered_up_to`, `read_up_to` |
 
 ## Baseline design
@@ -142,15 +155,25 @@ transaction, replies `sent`, then pushes to connected members. A client
 that reconnects asks for everything after its last `seq` per conversation.
 
 ```sql
+-- $1 conversation, $2 sender, $3 sender device, $4 client_msg_id, $5 body
 BEGIN;
 UPDATE conversations SET last_seq = last_seq + 1
  WHERE conversation_id = $1
-RETURNING last_seq;
--- verify the sender is a current member, else ROLLBACK
-INSERT INTO messages (conversation_id, seq, sender_id,
-                      sender_device_id, client_msg_id, body)
-VALUES ($1, $2, $3, $4, $5, $6);   -- $2 is the returned last_seq
+RETURNING last_seq, is_large;
+
+SELECT 1 FROM members
+ WHERE conversation_id = $1 AND user_id = $2 AND left_seq IS NULL;
+-- no row: ROLLBACK, then run the lookup below
+
+INSERT INTO messages (conversation_id, seq, sender_id, sender_device_id,
+                      client_msg_id, body, fanout_large)
+VALUES ($1, $6, $2, $3, $4, $5, $7);   -- $6, $7 returned by the UPDATE
 COMMIT;
+
+-- Only after a failed membership check: was this send already committed?
+SELECT seq FROM messages
+ WHERE conversation_id = $1 AND sender_id = $2
+   AND sender_device_id = $3 AND client_msg_id = $4;
 ```
 
 If the insert hits the unique constraint, the whole transaction rolls back
@@ -158,6 +181,12 @@ If the insert hits the unique constraint, the whole transaction rolls back
 replies with its `seq`. The unique constraint is the atomic claim. There is
 no separate "have I seen this?" check, and no marker written apart from the
 message it stands for (section 02 chapter 3).
+
+A sender can be removed after a send committed but before the `sent` reply
+arrived. The retry then fails the membership check, so the server looks the
+message up and, if it exists, replies `sent` with its `seq`. Only when it
+does not exist is the send rejected. Joins and leaves update the same
+`conversations` row, so they cannot interleave with a send.
 
 <a id="fig-cs-messaging-baseline"></a>
 **Figure 10.2.1: baseline send path, commit before acknowledging**
@@ -220,7 +249,7 @@ to clients (section 01 chapter 6). Use more logical shards than physical
 ones so they can move (section 01 chapter 8).
 
 **Cost:** no cheap transaction or query across conversations. "All my
-conversations" now needs another index, which Round 3 provides.
+conversations" now needs an index by user, which Round 3 adds.
 
 What the order means, precisely:
 
@@ -257,6 +286,44 @@ The inbox is sharded by `user_id`, and each shard's leader assigns
 `inbox_seq` and appends in one replicated write. So a reader never sees
 entry n+1 before entry n is visible.
 
+The inbox cannot answer "which conversations am I in?": it expires after 7
+days, so a quiet conversation drops out of it. Each inbox shard therefore
+also holds a durable **membership index** keyed by user:
+
+```sql
+CREATE TABLE user_conversations (
+  user_id         BIGINT  NOT NULL,
+  conversation_id BIGINT  NOT NULL,
+  joined_seq      BIGINT  NOT NULL,
+  left_seq        BIGINT,
+  is_large        BOOLEAN NOT NULL,
+  mode_seq        BIGINT  NOT NULL,   -- seq that last set is_large
+  PRIMARY KEY (user_id, conversation_id, joined_seq)
+);
+
+-- Applied for a join or leave. Safe to replay, in any order.
+INSERT INTO user_conversations AS u
+  (user_id, conversation_id, joined_seq, left_seq, is_large, mode_seq)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (user_id, conversation_id, joined_seq) DO UPDATE SET
+  left_seq = COALESCE(u.left_seq, EXCLUDED.left_seq),
+  is_large = CASE WHEN EXCLUDED.mode_seq > u.mode_seq
+                  THEN EXCLUDED.is_large ELSE u.is_large END,
+  mode_seq = GREATEST(u.mode_seq, EXCLUDED.mode_seq);
+
+-- Applied to each current member when a group changes mode.
+UPDATE user_conversations SET is_large = $3, mode_seq = $4
+ WHERE user_id = $1 AND conversation_id = $2
+   AND left_seq IS NULL AND mode_seq < $4;
+```
+
+The same fan-out worker maintains it from the join and leave system messages
+(Deep dive), and writes the index **before** the matching inbox entry. A
+device that has seen the entry therefore finds the index up to date. The
+index lags the message store by the fan-out delay. It holds no last-activity
+time, which would cost a write per member per message. A client rebuilding
+its list reads each conversation's latest message instead.
+
 <a id="fig-cs-messaging-architecture"></a>
 **Figure 10.2.2: connection tier, conversation log and per-user inbox**
 
@@ -267,7 +334,7 @@ flowchart TD
     Chat --> Msg[("Message shards<br/>by conversation_id")]
     Msg -->|"change data capture"| Log["Log partitioned<br/>by conversation_id"]
     Log --> Fan["Fan-out workers"]
-    Fan --> Inbox[("Inbox shards<br/>by user_id")]
+    Fan --> Inbox[("Inbox and membership index<br/>shards by user_id")]
     Fan --> Reg[("Session registry")]
     Fan -->|"live delivery"| GW
     Fan --> Notify["Push notifier"]
@@ -352,7 +419,7 @@ sequenceDiagram
     G-->>P: ready
     G-->>P: live entry 90320 (held by the device)
     P->>I: sync after 90000
-    I-->>P: entries 90001 to 90320 with message bodies
+    I-->>P: entries 90001 to 90320 with bodies, large group heads
     P->>P: save, upsert by conversation_id and seq
     P->>P: advance cursor to 90320
     P->>G: cursor, delivered up to
@@ -363,12 +430,21 @@ sequenceDiagram
 - **Advance the cursor only over a contiguous, saved prefix.** A live entry
   90320 does not move a cursor at 90000. Live delivery is best effort, and
   any jump in `inbox_seq` triggers a sync.
+- **Sync periodically while connected.** A jump only shows a loss if
+  something arrives after it. If the newest frame is dropped and the
+  connection stays up, nothing does, and a muted conversation gets no
+  fallback push. So each connected device also syncs every 5 minutes, with
+  jitter: 20M / 300 s is about 67k cheap requests/s. That bounds how long a
+  lost last frame stays missing, at the price of minutes, not milliseconds,
+  for that rare case.
 - **Also check `seq` per conversation.** Deleted messages stay as tombstone
   rows, so a hole always means "fetch it", within the member's
-  `joined_seq` to `left_seq` range and the retention window.
+  `joined_seq` to `left_seq` range (both ends included) and the retention
+  window.
 - **Beyond 7 days**, the server answers "cursor expired". The device reads
-  the current inbox head first, then reloads the conversation list and
-  recent history, then syncs from that head. Overlap is harmless.
+  the current inbox head first, then reloads the conversation list from the
+  membership index and recent history, then syncs from that head. Overlap is
+  harmless.
 
 A **new device** does the same as an expired one. Each device has its own
 cursor, so a tablet that was off for a week does not hold back the phone.
@@ -379,32 +455,50 @@ effort.
 ### Large and busy groups
 
 A 1,000-member group at 5 messages/s would cause 5,000 inbox appends/s on
-its own. So use a hybrid:
+its own. So use a hybrid. A group becomes large above 100 members, and small
+again only below 80, so that it does not flap:
 
 <a id="fig-cs-messaging-fanout"></a>
 **Figure 10.2.4: fan-out on write for small groups, fan-out on read for large ones**
 
 ```mermaid
 flowchart TD
-    M["Committed message"] --> Q{"More than 100 members?"}
+    M["Committed message"] --> Q{"Large group at this seq?"}
     Q -->|"no"| W["Append pointer to<br/>every member inbox"]
-    Q -->|"yes"| R["No inbox append"]
+    Q -->|"yes"| R["No per-message inbox append"]
     W --> L["Push to connected devices"]
     R --> L
-    R --> S["On sync, device sends its seq<br/>for each large group"]
+    R --> S["Sync returns the head seq<br/>of each large group"]
 ```
 
 Live frames for large groups carry `seq` but no `inbox_seq`, so they never
-move the inbox cursor. A user in a few large groups adds a few head lookups per sync. Cap that
-number (say 20). Live delivery and notifications still visit every member:
-the hybrid removes durable writes, not all the work.
+move the inbox cursor. On each sync the server takes the user's large groups
+from the membership index and returns their head `seq`. The device fetches
+history for any group whose head is past what it has saved, including a group
+it was added to while offline. A user in a few large groups adds a few head
+lookups per sync. Limit joins to large groups (say 20 per user). It is a soft
+limit, because a small group can grow large. Live delivery and notifications
+still visit every member: the hybrid removes durable writes, not all the work.
+
+Two kinds of change are always written to inboxes, even for large groups:
+
+- **A join or leave**, to the inbox of the member affected.
+- **A change of mode**, to every member's inbox. This is rare and costs at
+  most 1,000 appends. When a group turns small again, the device uses this
+  entry to fetch what was sent while there were no per-message entries.
+
+The mode is part of the conversation's order. The transaction that crosses a
+threshold flips `is_large` before inserting its system message, and each
+message records the value in `fanout_large`, so a lagging worker decides correctly for each `seq`.
 
 **Membership changes** must have a position in the same order. A join or
 leave is committed as a system message that takes a `seq`, and sets
-`joined_seq` or `left_seq` in the same transaction. A member sees messages
-with `joined_seq <= seq` and, after leaving, `seq < left_seq`. Fan-out
-evaluates membership at the message's `seq`, not "now", so a lagging worker
-cannot leak messages to someone who joined later.
+`joined_seq` or `left_seq` to it in the same transaction. The message names
+the member, their `joined_seq` and any change of mode. A member sees messages
+with `joined_seq <= seq` and, after leaving, `seq <= left_seq`. The upper
+bound is inclusive so that a removed user's devices receive the removal
+itself. Fan-out evaluates membership at the message's `seq`, not "now", so a
+lagging worker cannot leak messages to someone who joined later.
 
 **The serial point.** Updating `last_seq` locks one row until commit, so one
 conversation commits at most about 1 / commit time. At 5 ms that is around
@@ -419,6 +513,7 @@ single order.
 |---|---|---|
 | Send response lost | Sender does not know if it was stored | Retry with the same `client_msg_id`, get the same `seq` |
 | Gateway dies | Its sockets drop | Reconnect with backoff, sync from cursor |
+| Live frame lost, connection stays up | Nothing may reveal the gap | A later `inbox_seq` jump, or the periodic sync |
 | Session registry lost | Live delivery cannot find sockets | Rebuild as gateways re-register. Inbox entries are safe. Force reconnects gradually if needed |
 | Message shard leader dies | Sends to its conversations fail until failover | Client keeps them in a local queue and retries. Quorum commit preserves acknowledged messages |
 | Change capture or fan-out lags | "Sent" shows but delivery is late | Alert on lag. Resume from the last checkpoint and tolerate duplicates |
@@ -457,6 +552,18 @@ single order.
   the target. A device that is offline applies it later, and nothing can
   guarantee that a copy already read or saved disappears.
 
+## Common Interview Questions
+
+- Why one `seq` per conversation, and what does it not tell the user?
+- The reply to a send is lost. How do you avoid a duplicate, and what if the
+  sender was removed from the group before retrying?
+- A phone was off for three days, or a tablet is brand new. How does each
+  find every conversation and catch up?
+- What do "sent", "delivered" and "read" mean for a user with three devices?
+- Why not fan out on write for every group, or on read for every
+  conversation?
+- What do push notifications guarantee, and what still has to sync?
+
 ## Common Mistakes
 
 - Treating a successful socket write as delivery.
@@ -469,6 +576,17 @@ single order.
 - Forgetting the sender's other devices.
 - Designing receipts as one event per message per member.
 
+## Red Flags
+
+- "The WebSocket is reliable, so connected devices need no catch-up."
+- A design that can only find a user's conversations in an expiring inbox or
+  by asking every message shard.
+- Large groups that skip the inbox with no way for a device to learn it was
+  added to one.
+- "Exactly once, in send order" promised without saying which component
+  assigns the order and how retries are recognised.
+- Fan-out that checks membership as of now instead of as of the message.
+
 ## Key Takeaways
 
 - The durable log is the product. Sockets and push notifications only make
@@ -478,5 +596,7 @@ single order.
 - Cursors make sync, receipts and multi-device cheap and safe to repeat,
   provided they advance only over saved, contiguous data.
 - Group size decides between fan-out on write and on read.
+- An expiring log cannot say what a user belongs to. That needs a durable
+  index keyed by user.
 - Every hop is retried, so every hop needs a key that makes repeats
   harmless.
