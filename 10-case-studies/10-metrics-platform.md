@@ -61,6 +61,7 @@ The gateway authenticates the caller and sets the tenant ID. A tenant ID supplie
 | `GET /api/v1/query_range?query=&start=&end=&step=` | Graphs |
 | `PUT /api/v1/rules/{group}` | Alert and recording rules |
 
+<a id="fig-cs-metrics-write-request"></a>
 **Example 10.10.1: JSON, a write request**
 
 ```json
@@ -76,6 +77,7 @@ The gateway authenticates the caller and sets the tenant ID. A tenant ID supplie
 
 A series is identified by the tenant plus the full sorted label set. Timestamps are assigned when the value is collected, so a retried batch carries the same points: an identical (series, timestamp, value) is ignored, and a different value for an existing timestamp is rejected. Samples more than one hour late are rejected.
 
+<a id="fig-cs-metrics-limit-response"></a>
 **Example 10.10.2: JSON, response when a tenant is over its series limit**
 
 ```json
@@ -90,6 +92,7 @@ A series is identified by the tenant plus the full sorted label set. Timestamps 
 
 This returns a 4xx status, such as 400, so the client does not resend data that will be rejected again. Rate limiting returns 429 with `Retry-After`.
 
+<a id="fig-cs-metrics-tenant-limits"></a>
 **Example 10.10.3: YAML, per-tenant limits**
 
 ```yaml
@@ -104,6 +107,7 @@ limits:
   max_concurrent_queries: 20
 ```
 
+<a id="fig-cs-metrics-rule-group"></a>
 **Example 10.10.4: YAML, an alert rule group**
 
 ```yaml
@@ -248,10 +252,11 @@ Limits: a counter that resets and climbs past its previous value between two sam
 
 Each rule group is assigned to one ruler through the ring. The group is evaluated in order, at a timestamp slightly in the past (say 30 s) so that in-flight samples have landed.
 
-Three answers must be kept apart: the condition is true, it is false, or **it could not be evaluated**. A timeout or a partial result must not resolve a firing alert. Record an evaluation error, keep the previous state, and alert the tenant if it persists. An empty result because the target stopped reporting is also not health, so rules on absent data and a dead man's switch are needed (section 08 chapter 7).
+Three answers must be kept apart: the condition is true, it is false, or **it could not be evaluated**. A timeout or a partial result must not resolve a firing alert. Record an evaluation error, keep the previous state, and alert the tenant if it persists. An empty result because the target stopped reporting is also not health, so rules on absent data and a dead man's switch are needed (section 08 chapter 7; see the repeat path below).
 
-`for: 5m` needs state that survives a restart, or every ruler deployment resets pending alerts. Persist only transitions, not every evaluation, and write the notification in the same transaction (the outbox of section 02 chapter 5).
+`for: 5m` needs state that survives a restart, or every ruler deployment resets pending alerts. Persist transitions and due repeats, not every evaluation, and write each notification in the same transaction as the state change behind it (the outbox of section 02 chapter 5).
 
+<a id="fig-cs-metrics-alert-state"></a>
 **Example 10.10.5: SQL (PostgreSQL), alert state and notification outbox**
 
 ```sql
@@ -269,39 +274,89 @@ CREATE TABLE alert_instance (
     fingerprint  text        NOT NULL,
     state        text        NOT NULL CHECK (state IN ('pending', 'firing', 'resolved')),
     active_since timestamptz NOT NULL,
+    notify_seq       bigint  NOT NULL DEFAULT 0,
+    last_notified_at timestamptz,
     PRIMARY KEY (tenant_id, group_name, rule_name, fingerprint)
 );
 
 CREATE TABLE notification (
-    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    dedup_key     text        NOT NULL,
-    kind          text        NOT NULL CHECK (kind IN ('firing', 'resolved')),
-    payload       jsonb       NOT NULL,
-    claimed_until timestamptz,
-    sent_at       timestamptz,
-    UNIQUE (dedup_key, kind)
+    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    dedup_key       text        NOT NULL,
+    seq             bigint      NOT NULL,
+    kind            text        NOT NULL CHECK (kind IN ('firing', 'resolved')),
+    payload         jsonb       NOT NULL,
+    attempts        integer     NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    claimed_until   timestamptz,
+    sent_at         timestamptz,
+    failed_at       timestamptz,
+    UNIQUE (dedup_key, seq)
 );
+
+CREATE INDEX notification_due ON notification (next_attempt_at, id)
+    WHERE sent_at IS NULL AND failed_at IS NULL;
+CREATE INDEX notification_unsent_by_key ON notification (dedup_key, id)
+    WHERE sent_at IS NULL AND failed_at IS NULL;
+
+-- Ruler, after a successful evaluation found the condition true and the
+-- instance is in state 'firing'. $1-$4: instance key, $5: dedup_key,
+-- $6: repeat interval, $7: payload.
+WITH due AS (
+    UPDATE alert_instance
+    SET notify_seq = notify_seq + 1, last_notified_at = now()
+    WHERE tenant_id = $1 AND group_name = $2
+      AND rule_name = $3 AND fingerprint = $4
+      AND state = 'firing'
+      AND (last_notified_at IS NULL
+           OR last_notified_at <= now() - $6::interval)
+      AND NOT EXISTS (
+          SELECT 1 FROM notification
+          WHERE dedup_key = $5 AND sent_at IS NULL AND failed_at IS NULL)
+    RETURNING notify_seq
+)
+INSERT INTO notification (dedup_key, seq, kind, payload)
+SELECT $5, notify_seq, 'firing', $7::jsonb FROM due;
 ```
 
-A new owner increments `epoch`. A transition transaction first runs `SELECT epoch FROM rule_group_owner ... FOR SHARE` and aborts if it is not the epoch the ruler was given, so a stalled former owner cannot overwrite newer state. `dedup_key` combines tenant, group, rule, fingerprint (a hash of the alert's labels), and `active_since`.
+A new owner increments `epoch`. A transition transaction first runs `SELECT epoch FROM rule_group_owner ... FOR SHARE` and aborts if it is not the epoch the ruler was given, so a stalled former owner cannot overwrite newer state. `dedup_key` combines tenant, group, rule, fingerprint (a hash of the alert's labels), and `active_since`. A new episode resets `active_since`, `notify_seq` and `last_notified_at`. Resolving moves the instance from `firing` to `resolved` and, in the same transaction, inserts one `resolved` row with the next `seq`. Updating the instance row before inserting keeps the ids for one key in commit order.
 
-Senders claim work atomically, and mark it sent only **after** the send succeeds:
+**Repeats and the dead man's switch.** A transition alone notifies once, so a firing instance is queued again every `repeat_interval`: hours for an ordinary alert, to remind, and whether that pages again is the pager's policy. The dead man's switch is a rule that is true while the platform is healthy, such as `count(up{job="canary"}) > 0` over a target that is always scraped, with a `repeat_interval` shorter than the rule interval, so that each successful evaluation queues a heartbeat. An outside watcher counts every `firing` arrival (a `resolved` is no sign of health), ignoring the dedup key, and pages after, say, 5 minutes without one. An evaluation error keeps the state `firing` but queues nothing. The `NOT EXISTS` stops repeats piling up behind an unsent one. This heartbeat proves one path: ingestion, query, this rule group's ruler, the state store, a sender and the way out. It says nothing about other groups or ingesters, so the independent monitor also watches each ruler's last successful evaluation.
 
+Senders claim work atomically, and mark it sent only **after** the send succeeds. A row is not claimable while an earlier row with the same key is still waiting, including one that is backing off:
+
+<a id="fig-cs-metrics-notification-claim"></a>
 **Example 10.10.6: SQL (PostgreSQL), claiming notifications with a lease**
 
 ```sql
 UPDATE notification
-SET claimed_until = now() + interval '30 seconds'
+SET claimed_until = now() + interval '30 seconds',
+    attempts = attempts + 1
 WHERE id IN (
-    SELECT id FROM notification
-    WHERE sent_at IS NULL
-      AND (claimed_until IS NULL OR claimed_until < now())
-    ORDER BY id
+    SELECT n.id FROM notification n
+    WHERE n.sent_at IS NULL AND n.failed_at IS NULL
+      AND n.next_attempt_at <= now()
+      AND (n.claimed_until IS NULL OR n.claimed_until < now())
+      AND NOT EXISTS (
+          SELECT 1 FROM notification p
+          WHERE p.dedup_key = n.dedup_key AND p.id < n.id
+            AND p.sent_at IS NULL AND p.failed_at IS NULL)
+    ORDER BY n.next_attempt_at, n.id
     LIMIT 100
     FOR UPDATE SKIP LOCKED
 )
-RETURNING id, dedup_key, kind, payload;
+RETURNING id, dedup_key, seq, kind, payload, attempts;
+
+-- After a failed send. $1: id, $2: attempts as claimed,
+-- $3: true if the error is permanent or attempts are used up,
+-- $4: backoff delay.
+UPDATE notification
+SET claimed_until = NULL,
+    next_attempt_at = now() + $4::interval,
+    failed_at = CASE WHEN $3::boolean THEN now() END
+WHERE id = $1 AND attempts = $2 AND sent_at IS NULL AND failed_at IS NULL;
 ```
+
+A permanent rejection, such as a revoked pager key, sets `failed_at` at once. A timeout, a 5xx or a 429 backs off exponentially with jitter up to a cap, and the row is marked failed after a bounded number of attempts (also checked before sending, in case the send crashes the sender). Failed rows leave the queue, so they cannot fill every batch. Each one is a lost notification: alert on them through the independent monitor, not through the key that just failed. A later repeat of a still-firing alert queues a new row, but a failed `resolved` leaves the incident open until someone closes it.
 
 <a id="fig-cs-metrics-notify"></a>
 **Figure 10.10.4: a crash between sending and marking causes a resend, not a lost page**
@@ -322,7 +377,9 @@ sequenceDiagram
     S->>DB: mark sent
 ```
 
-Delivery is at least once. Whether the resend pages twice depends on the pager honoring the dedup key. A sender must also not deliver a `firing` message after the matching `resolved` one: claim-by-id does not guarantee order across senders, so check the instance state before sending or partition senders by `dedup_key`.
+Delivery is at least once. Whether the resend pages twice depends on the pager honoring the dedup key.
+
+Order is weaker than it looks. The claim stops a sender from starting `resolved` while the `firing` row before it is still waiting. It cannot recall a request already on the wire: a sender that stalls past its lease, or a timed-out request that the pager processes late, can deliver a `firing` after the `resolved` that another sender sent. Keep the send timeout, and the time to work through a batch, well inside the lease, and send `seq` so that a receiver can discard anything older than what it has seen for that key. With a pager that cannot do that, a rare stale page remains possible.
 
 ## Failure modes
 
@@ -336,6 +393,7 @@ Delivery is at least once. Whether the resend pages twice depends on the pager h
 | Compactor | Block count and query cost grow | Alert on backlog, safe to restart |
 | Querier overload | Slow dashboards | Shed dashboard queries, protect the rule pool |
 | Ruler | Its groups pause | Ring reassigns, state reloads, evaluations may be skipped |
+| Pager rejects a notification | That alert does not reach its owner | Back off, mark failed, alert through the independent monitor |
 | State store | Transitions cannot be committed, pages stop | Replicated database, dead man's switch outside the platform |
 | Agent cannot reach platform | Gap in data, then a catch-up burst | Bounded agent buffer, data older than the lateness window is lost |
 
@@ -360,16 +418,33 @@ The platform cannot be its only monitor. Watch it with a small independent serve
 - **Seven-year retention.** Keep only 1-hour data, or selected recording-rule outputs. At the rate above, 1-hour data is about 50 GB × 2,555 days ≈ 128 TB.
 - **External paying customers.** Stronger isolation, usage metering from an auditable log, and encryption keys per tenant.
 
+## Common Interview Questions
+
+- **Why does series count matter more than sample rate for memory?** Each active series holds labels, index entries and an open chunk, however often it is sampled.
+- **Why is each series written to 3 ingesters and acknowledged by 2?** One ingester or zone can fail without stopping writes. It is not linearizability, and queries must remove duplicates.
+- **Why can a downsampled tier not store only averages?** Averages cannot be combined correctly, and they lose extremes and counter resets.
+- **What should an alert do when its query times out?** Keep the previous state, record the error, and never treat it as resolved.
+- **Why is the notification written with the state change, and can it still arrive twice?** The shared transaction means neither is lost without the other. Sending then marking sent is at least once, so yes.
+- **How do you know the alerting platform itself is working?** A heartbeat alert that an outside system expects, plus independent monitoring of the parts it does not exercise.
+
 ## Common Mistakes
 
 - Sizing by samples per second only and forgetting that active series drive memory.
 - Saying "shard by tenant" without noticing that one tenant exceeds a node.
 - Having no cardinality limit, or one that drops all of a tenant's data instead of only new series.
-- Retrying a permanently rejected write forever.
+- Retrying a permanently rejected write or notification forever.
 - Downsampling with averages only, or ignoring counter resets.
 - Assuming a failed or empty query means the alert has resolved.
 - Marking a notification sent before sending it.
 - Monitoring the platform only with itself.
+
+## Red Flags
+
+- Proposing a single database or one large server for 200 million series, with no estimate of memory.
+- Claiming exactly-once or strictly ordered paging from a queue and a lease.
+- A dead man's switch built from a notification that is sent only when an alert changes state.
+- Retrying a rejected notification forever, or dropping it with nothing that reports the loss.
+- Promising exact per-tenant series limits without naming what a shared counter costs on the write path.
 
 ## Key Takeaways
 
@@ -377,4 +452,5 @@ The platform cannot be its only monitor. Watch it with a small independent serve
 - Replicated ingesters serve recent data, and immutable blocks in object storage serve history.
 - Per-tenant limits and shuffle sharding contain a cardinality explosion. They are approximate, and they cost the offender data.
 - Downsampling needs sum, count, extremes, and reset-aware counter increase.
-- Alert state and notifications need recoverable, at-least-once handling, and "unknown" is not "healthy".
+- Alert state and notifications need recoverable, at-least-once handling with bounded retries, and "unknown" is not "healthy".
+- A dead man's switch needs a repeating notification that only a successful evaluation produces.
