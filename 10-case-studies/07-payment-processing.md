@@ -644,7 +644,7 @@ and parked events, and open reconciliation exceptions.
 | Sharding from day one | 5,800 row writes/s does not demand it | Sustained load beyond one primary, sharded by a key that keeps a payment's rows together |
 | Storing card numbers ourselves | Large compliance scope | Payment processing is itself the business |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **A second provider for availability.** Route *new* payments only. An
   unknown payment must be resolved at the provider it was sent to: retrying
