@@ -89,18 +89,30 @@ Server delivers, and the device acknowledges after saving to local disk:
 {"type": "cursor", "conversation_id": "c_81", "delivered_up_to": 4182, "read_up_to": 4180}
 ```
 
+The server replies once it has applied the update (Round 4). Until then the
+device resends it, which is harmless:
+
+```json
+{"type": "cursor_ack", "conversation_id": "c_81", "delivered_up_to": 4182, "read_up_to": 4180}
+```
+
 HTTP endpoints cover catch-up and history:
 
 ```
 GET /v1/sync?after_inbox_seq=90000&limit=500
 GET /v1/conversations
 GET /v1/conversations/{id}/messages?after_seq=4100&limit=100
+GET /v1/conversations/{id}/messages?before_seq=4100&limit=100
 ```
 
 A sync response carries the next inbox entries and, for large groups
 (Deep dive), the latest `seq` of each, so the device does not need to know
 about a group in advance. `GET /v1/conversations` lists the user's current
-conversations.
+conversations, each with the caller's own `delivered_up_to` and `read_up_to`
+from the receipt cursors. A 1:1 conversation also carries the other user's
+(without `read_up_to` if they disabled read receipts). The history endpoint
+returns only messages the caller may see. With neither `after_seq` nor
+`before_seq` it returns the newest page.
 
 ```json
 {"entries": [], "inbox_head": 90320, "large_groups": [{"conversation_id": "c_12", "head_seq": 5520}]}
@@ -123,6 +135,9 @@ CREATE TABLE members (
   left_seq        BIGINT,
   PRIMARY KEY (conversation_id, user_id, joined_seq)
 );
+-- At most one open membership per user and conversation.
+CREATE UNIQUE INDEX members_one_open
+  ON members (conversation_id, user_id) WHERE left_seq IS NULL;
 
 CREATE TABLE messages (
   conversation_id  BIGINT NOT NULL REFERENCES conversations,
@@ -322,7 +337,8 @@ The same fan-out worker maintains it from the join and leave system messages
 device that has seen the entry therefore finds the index up to date. The
 index lags the message store by the fan-out delay. It holds no last-activity
 time, which would cost a write per member per message. A client rebuilding
-its list reads each conversation's latest message instead.
+its list reads each conversation's latest message instead (the history
+endpoint with `limit=1`).
 
 <a id="fig-cs-messaging-architecture"></a>
 **Figure 10.2.2: connection tier, conversation log and per-user inbox**
@@ -372,8 +388,8 @@ everything below it. Clients batch updates for a second or two. Assume one
 update covers 4 messages: about 125k/s average. The receipt store applies a
 monotonic maximum in one conditional write, so a late or repeated ack never
 moves a cursor backwards. The service then appends a receipt entry to the
-sender's inbox and the reader's inbox, and only then acknowledges the
-device. If it crashes in between, the device retries, and the service
+sender's inbox and the reader's inbox, and only then replies `cursor_ack`
+to the device. If it crashes in between, the device retries, and the service
 appends again even though the cursor did not move.
 
 Definitions to say aloud:
@@ -443,10 +459,13 @@ sequenceDiagram
   window.
 - **Beyond 7 days**, the server answers "cursor expired". The device reads
   the current inbox head first, then reloads the conversation list from the
-  membership index and recent history, then syncs from that head. Overlap is
-  harmless.
+  membership index, with its receipt cursors, and recent history, then syncs
+  from that head. Overlap is harmless: cursors only move forward.
 
-A **new device** does the same as an expired one. Each device has its own
+A **new device** does the same as an expired one. The returned cursors
+restore its unread counts and the ticks in 1:1 chats. Older group messages
+show no delivered or read state until a later receipt covers them, because
+the rebuild does not load other members' cursors there. Each device has its own
 cursor, so a tablet that was off for a week does not hold back the phone.
 A read on one device travels as a read-state entry to the others, which
 then clear their badges. Clearing an already shown notification is best
@@ -493,7 +512,9 @@ message records the value in `fanout_large`, so a lagging worker decides correct
 
 **Membership changes** must have a position in the same order. A join or
 leave is committed as a system message that takes a `seq`, and sets
-`joined_seq` or `left_seq` to it in the same transaction. The message names
+`joined_seq` or `left_seq` to it in the same transaction. A repeated add hits
+`members_one_open`, the transaction rolls back without consuming a `seq`, and
+the server answers "already a member". The message names
 the member, their `joined_seq` and any change of mode. A member sees messages
 with `joined_seq <= seq` and, after leaving, `seq <= left_seq`. The upper
 bound is inclusive so that a removed user's devices receive the removal
