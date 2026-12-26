@@ -284,7 +284,9 @@ VALUES ($1, 'notify', jsonb_build_object('seq', :seq));
 COMMIT;
 ```
 
-This edits an existing file. Creates, renames and deletes have the same frame with a different `files` statement: a delete sets `deleted_at` (a folder delete does so for every descendant), and restoring from the trash clears it.
+This edits an existing file. Creates, renames and deletes have the same frame with a different `files` statement: a delete sets `deleted_at`, and restoring from the trash clears it.
+
+A folder delete stamps the folder and every descendant that is still live (`deleted_at IS NULL`) with one timestamp, read after taking the namespace lock. Items already in the trash keep their own, so their 30 days do not restart. Restoring the folder with its contents is one commit that reads the folder's value and clears `deleted_at` only on the folder and the descendants carrying it, so files the user had deleted earlier stay in the trash.
 
 A commit that changes `n` files adds `n` to `head_seq` instead of 1 and writes one journal row per file, each with its own `seq`, which also becomes that file's `version`. `result_seq` stores the last one. The commit is atomic on the server, but a device that pages through `changes` may apply it over several pages.
 
@@ -446,7 +448,7 @@ After an epoch change there is one more rule: the client's stored version number
 | Peer-to-peer only sync | Devices must be online together | Privacy-first LAN product. LAN transfer is also a useful addition here |
 | One global change log | One ordering bottleneck for unrelated users | A small single-tenant deployment |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **End-to-end encryption?** Clients manage and share keys, rekey on member removal, and the server loses previews, search and content checks. Checksums are then over ciphertext.
 - **A file shared with millions of readers?** Put a CDN in front of chunk downloads (section 04 chapter 6). Chunks are immutable, which makes caching easy, but URL or token checks must still enforce access.
