@@ -411,14 +411,6 @@ The platform cannot be its only monitor. Watch it with a small independent serve
 | Stream processor evaluating alerts on arrival | A second query engine and state to keep consistent | Alerts needed within a second or two |
 | Global series counter checked on each write | Latency and a shared point of failure | Exact limits are a contractual requirement and write volume is low |
 
-## Follow-ups
-
-- **Alerts within 5 seconds.** A 15 s scrape already exceeds it. Scrape faster for a small critical set and evaluate those rules near the source.
-- **Two regions.** Ingest and alert in each region so a partition does not silence paging. Query across regions and label the result partial when one is missing.
-- **Ten times the series.** Split into independent cells of tenants rather than one larger ring.
-- **Seven-year retention.** Keep only 1-hour data, or selected recording-rule outputs. At the rate above, 1-hour data is about 50 GB × 2,555 days ≈ 128 TB.
-- **External paying customers.** Stronger isolation, usage metering from an auditable log, and encryption keys per tenant.
-
 ## Common Interview Questions
 
 - **Why does series count matter more than sample rate for memory?** Each active series holds labels, index entries and an open chunk, however often it is sampled.
@@ -427,6 +419,14 @@ The platform cannot be its only monitor. Watch it with a small independent serve
 - **What should an alert do when its query times out?** Keep the previous state, record the error, and never treat it as resolved.
 - **Why is the notification written with the state change, and can it still arrive twice?** The shared transaction means neither is lost without the other. Sending then marking sent is at least once, so yes.
 - **How do you know the alerting platform itself is working?** A heartbeat alert that an outside system expects, plus independent monitoring of the parts it does not exercise.
+
+## Staff-level Follow-ups
+
+- **Alerts within 5 seconds.** A 15 s scrape already exceeds it. Scrape faster for a small critical set and evaluate those rules near the source.
+- **Two regions.** Ingest and alert in each region so a partition does not silence paging. Query across regions and label the result partial when one is missing.
+- **Ten times the series.** Split into independent cells of tenants rather than one larger ring.
+- **Seven-year retention.** Keep only 1-hour data, or selected recording-rule outputs. At the rate above, 1-hour data is about 50 GB × 2,555 days ≈ 128 TB.
+- **External paying customers.** Stronger isolation, usage metering from an auditable log, and encryption keys per tenant.
 
 ## Common Mistakes
 

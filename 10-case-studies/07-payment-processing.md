@@ -644,7 +644,19 @@ and parked events, and open reconciliation exceptions.
 | Sharding from day one | 5,800 row writes/s does not demand it | Sustained load beyond one primary, sharded by a key that keeps a payment's rows together |
 | Storing card numbers ourselves | Large compliance scope | Payment processing is itself the business |
 
-## Follow-ups
+## Common Interview Questions
+
+- The call to the provider times out. What is stored, what does the client
+  see and who finishes the payment?
+- How do a double click, a client retry and a redelivered webhook each avoid
+  moving money twice?
+- Why not hold a database transaction open across the provider call?
+- Two partial refunds arrive at once. What stops them exceeding the payment,
+  and what releases a reservation when one fails?
+- What does reconciliation find that idempotency keys and webhooks cannot?
+- Which components see a card number, and what stays in PCI DSS scope?
+
+## Staff-level Follow-ups
 
 - **A second provider for availability.** Route *new* payments only. An
   unknown payment must be resolved at the provider it was sent to: retrying
@@ -663,18 +675,6 @@ and parked events, and open reconciliation exceptions.
   resending anything.
 - **100 times the volume.** Shard by order, keep the ledger append-only per
   shard with balanced entries inside one shard, and aggregate for accounting.
-
-## Common Interview Questions
-
-- The call to the provider times out. What is stored, what does the client
-  see and who finishes the payment?
-- How do a double click, a client retry and a redelivered webhook each avoid
-  moving money twice?
-- Why not hold a database transaction open across the provider call?
-- Two partial refunds arrive at once. What stops them exceeding the payment,
-  and what releases a reservation when one fails?
-- What does reconciliation find that idempotency keys and webhooks cannot?
-- Which components see a card number, and what stays in PCI DSS scope?
 
 ## Common Mistakes
 
