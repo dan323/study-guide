@@ -478,7 +478,7 @@ in any other region also forwards the ping there. The home region writes it to
 `driver:pos:{driver_id}`, so the trip response reads the same key wherever the
 driver is. A forwarded ping does not enter the home region's geo index. If the link between
 the regions fails, the key expires after 15 s and the trip response has no
-position until the link recovers. The app keeps showing the last one it
+position until the link recovers. The rider app keeps showing the last one it
 received, marked as out of date.
 
 The hard case is a driver who ends a trip in another region. The trip stays
