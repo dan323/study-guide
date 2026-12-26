@@ -1,0 +1,325 @@
+# Design an Ad Platform
+
+## Prompt
+
+"Design a system that shows ads on websites and charges the advertisers."
+
+## Try it first
+
+Give yourself 45 minutes before reading on. Work out:
+
+- What happens between "a page asks for an ad" and "an advertiser is billed," and which steps are on the latency path.
+- How you pick a winner and what the winner pays.
+- How a daily budget is spent evenly across the day, and what "never overspend" can actually mean when the billable event arrives after the ad was served.
+- How a click that is delivered three times is billed once.
+
+## Requirements
+
+| Ask | Why it changes the design | Assumed here |
+|---|---|---|
+| Our own advertisers only, or external bidders over real-time bidding? | External bidders add network calls and a hard per-bidder timeout | Our own advertisers (external bidders are a follow-up) |
+| Charge per impression (CPM) or per click (CPC)? | CPC needs a click-probability model to compare ads, and the billable event arrives later | Both |
+| Is the daily budget a billing promise or a delivery target? | A billing promise needs a transactional cap, a target needs only pacing | Advertisers are never billed above it |
+| How fast must the ad response be? | Decides what can be fetched over the network per request | p99 under 100 ms inside our system |
+| How fresh must reports be? | Seconds needs a streaming path | About a minute, and marked provisional |
+| How fast must pausing a campaign take effect? | Sets how configuration reaches ad servers | Within 10 seconds |
+
+Three properties with different strengths drive the design:
+
+1. **Serving** favours availability and latency. A slightly stale campaign is acceptable.
+2. **Billing** favours correctness. It can lag by minutes, but it must not count one event twice and must not invoice above the budget.
+3. **Over-delivery** (ads shown that cannot be billed) is our cost, so it should be small. It cannot be zero without making every ad request wait for a global, strongly consistent budget check and for the outcome of every earlier ad.
+
+Saying "over-delivery is bounded and absorbed by us, over-billing is prevented by the ledger" early is the most useful sentence in this interview.
+
+## Estimation
+
+Assume 5 billion ad requests per day, 80% filled, a 1% click-through rate, 1 million active ads, and a peak of 3 times the average.
+
+| Quantity | Arithmetic | Result | Decision it drives |
+|---|---|---|---|
+| Ad requests | 5×10⁹ / 86,400 ≈ 57,900/s, ×3 | ≈ 175,000/s peak | No per-request database queries |
+| Impressions | 4×10⁹ / 86,400 ≈ 46,300/s, ×3 | ≈ 139,000/s peak | Events go to a partitioned log, not straight to a database |
+| Clicks | 1% of 4×10⁹ = 4×10⁷/day ≈ 463/s, ×3 | ≈ 1,400/s peak | Small volume, high value per event |
+| Raw impression data | 4×10⁹ × 500 bytes | 2 TB/day, 42 TB for 7 days at replication factor 3 | Short log retention, archive to object storage |
+| Ad index size | 10⁶ ads × 2 KB | ≈ 2 GB | The whole index fits in memory on every ad server |
+
+If one ad server handles 3,000 requests per second (an assumption to verify by load test), 175,000 / 3,000 ≈ 58 servers, so provision about 80. See section 05 chapter 2 for the method.
+
+## API and data model
+
+```text
+POST /v1/ads                 {slot_id, page_url, user_id?, device}
+  200 {auction_id, creative_url, impression_url, click_url}
+  204 no eligible ad
+
+GET /v1/impression?t=<token>   204 after the event is durably queued
+GET /v1/click?t=<token>        302 to the advertiser landing page
+```
+
+The token is signed by the ad server (for example with an HMAC) and carries `auction_id`, `auction_time`, `ad_id`, `campaign_id`, `pricing_model`, `price_micros` and an expiry 24 hours after the auction. The collector verifies the signature, so a client cannot change the price or invent an auction. A signature does not stop **replay** of a valid URL, which is what deduplication is for.
+
+Money is stored as integer micro-units, never as floating point.
+
+```sql
+CREATE TABLE campaign_day (
+    campaign_id   bigint  NOT NULL,
+    budget_date   date    NOT NULL,
+    cap_micros    bigint  NOT NULL CHECK (cap_micros >= 0),
+    gross_micros  bigint  NOT NULL DEFAULT 0,  -- value delivered, may exceed cap
+    PRIMARY KEY (campaign_id, budget_date)
+);
+
+CREATE TABLE charge (
+    auction_id    uuid        NOT NULL,
+    event_type    text        NOT NULL CHECK (event_type IN ('impression', 'click')),
+    auction_time  timestamptz NOT NULL,        -- from the signed token, not arrival time
+    campaign_id   bigint      NOT NULL,
+    budget_date   date        NOT NULL,
+    amount_micros bigint      NOT NULL CHECK (amount_micros >= 0),
+    PRIMARY KEY (auction_id, event_type, auction_time),
+    FOREIGN KEY (campaign_id, budget_date) REFERENCES campaign_day
+) PARTITION BY RANGE (auction_time);
+```
+
+The invoiced amount for a day is `LEAST(gross_micros, cap_micros)`, minus any credits for invalid traffic. The difference between `gross_micros` and the cap is over-delivery, which is worth a dashboard of its own.
+
+`auction_time` is in the primary key because PostgreSQL requires a unique constraint on a partitioned table to include the partition key. It does not weaken deduplication here: every copy of one event carries the same signed `auction_time`. Daily partitions must be created ahead of time.
+
+## Baseline design
+
+One application, one PostgreSQL database. On each request it queries the eligible ads, sorts them by expected value, returns the winner, and on each billable event updates the campaign's spend.
+
+<a id="fig-cs-ads-baseline"></a>
+**Figure 10.8.1: baseline with one application and one database on both the serving and billing paths**
+
+```mermaid
+flowchart LR
+    Page["Page"] -->|"ad request"| App["Ad application"]
+    App -->|"query eligible ads"| DB[("PostgreSQL<br/>ads, budgets, charges")]
+    Page -->|"impression and click"| App
+    App -->|"record charge, update spend"| DB
+```
+
+This works for a few hundred requests per second, and it is correct in a way the bigger design has to work to keep: deduplication and spend are updated in one transaction.
+
+## Stress it
+
+### Round 1: the serving path cannot query a database
+
+At 175,000 requests per second, each running a targeting query over a million ads, the database is saturated long before peak.
+
+**Fix.** Build the ad index offline and hold it in memory on every ad server. Campaign changes are written to the database with an outbox record (section 02 chapter 5), published to a log, and applied by each server as deltas on top of a periodic snapshot. A request then goes through a funnel:
+
+1. **Retrieve** by targeting using inverted indexes (country, device, site category): perhaps 2,000 candidates.
+2. **Pre-rank** with a cheap score, keeping 200.
+3. **Score** the 200 with the click-probability model. At an assumed 5 µs each, that is 1 ms of CPU.
+4. **Auction**.
+
+User features come from a key-value store, the one network read on the path, with a 10 ms timeout and a fallback to a contextual-only model (section 05 chapter 7).
+
+<a id="fig-cs-ads-serving"></a>
+**Figure 10.8.2: serving from an in-memory index, with configuration pushed to ad servers**
+
+```mermaid
+flowchart LR
+    Console["Campaign console"] --> ConfigDB[("Campaign DB<br/>with outbox")]
+    ConfigDB --> Log["Config log"]
+    Log -->|"snapshot and deltas"| Ad["Ad servers<br/>in-memory index and model"]
+    Page["Page"] -->|"ad request"| Ad
+    Ad -->|"10 ms timeout"| Features[("User feature store")]
+    Ad -->|"winner and signed URLs"| Page
+```
+
+**Cost.** Servers disagree for a few seconds after a change. A server whose delta consumer has fallen more than 10 seconds behind must remove itself from the load balancer, or "pause" silently stops working.
+
+### Round 2: the budget row becomes a hot spot
+
+Suppose a large campaign wins 5% of peak impressions: about 7,000 per second. Updating one row in a transaction that holds its lock for an assumed 2 ms allows about 500 updates per second. The queue grows without bound.
+
+**Fix.** Do not update the budget once per event. Billing consumers process batches and add one sum per campaign per batch (see the deep dive), so 7,000 events per second become a few row updates per second. The serving path never reads this table.
+
+**Cost.** The ad server's knowledge of spend is now behind. At a $2 CPM, 7,000 impressions per second is $14 per second. A 30-second feedback delay means up to $420 delivered after the budget was already used up: 4% of a $10,000 budget, but four times a $100 budget if it can win at the same rate.
+
+### Round 3: budgets run out too early, then overshoot
+
+At $14 per second, a $10,000 daily budget is gone in 10,000 / 14 ≈ 714 seconds, about 12 minutes. The advertiser wanted the whole day.
+
+**Fix, in two layers above the ledger cap.**
+
+**Pacing** shapes delivery. A pacer compares each campaign's spend with a target curve (the expected traffic shape over the day, not a flat line) every few seconds and publishes a participation probability. Each ad server enters the campaign into an auction with that probability. No coordination happens per request. A token bucket per server is the alternative (section 05 chapter 6), but with 80 servers a small budget fragments into shares too small to spend.
+
+**Holds** bound what is in flight. When a campaign wins, the ad server reserves the cost in Redis before returning the ad. For CPM the hold is the price of one impression. For CPC it is the expected cost, price per click × predicted click probability ($2 × 1% = $0.02). The check and the reservation must be one atomic step, so they run as a Lua script (section 03 chapter 7). All three keys share a hash tag such as `{c123}`, so they land in the same Redis Cluster slot.
+
+```lua
+-- KEYS: budget:{c123}:DATE (cap, settled, held), holds:{c123}:DATE, expiry:{c123}:DATE
+-- ARGV: auction_id, amount_micros, expires_at_ms
+if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then
+  return 1
+end
+local b = redis.call('HMGET', KEYS[1], 'cap', 'settled', 'held')
+if not (b[1] and b[2] and b[3]) then
+  return 0
+end
+if tonumber(b[2]) + tonumber(b[3]) + tonumber(ARGV[2]) > tonumber(b[1]) then
+  return 0
+end
+redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
+redis.call('ZADD', KEYS[3], ARGV[3], ARGV[1])
+redis.call('HINCRBY', KEYS[1], 'held', ARGV[2])
+return 1
+```
+
+The pacer creates the `budget` hash from the ledger (`held` starting at 0) before the day begins, and rebuilds it if it is lost. A second script releases holds whose expiry has passed. After a billing transaction commits, a third script releases the matching holds and sets `settled` to the larger of its current value and the `gross_micros` the transaction returned, so running it again is harmless.
+
+<a id="fig-cs-ads-hold"></a>
+**Figure 10.8.3: a hold at serve time, then charge and settlement after the billable event**
+
+```mermaid
+sequenceDiagram
+    participant A as Ad server
+    participant R as Redis budget
+    participant P as Page
+    participant L as Event log
+    participant B as Billing consumer
+    participant D as Ledger
+    A->>R: reserve(auction, amount)
+    R-->>A: accepted
+    A-->>P: ad with signed URLs
+    P->>L: billable event via collector
+    L->>B: consume batch
+    B->>D: insert new charges and add to gross in one transaction
+    D-->>B: committed gross
+    B->>R: release hold and raise settled
+```
+
+**Cost.** One more network call per filled request (139,000 per second across shards, with the 7,000 per second campaign on one of them), and a tight timeout on it. Holds are only as good as their expiry: too short and late events arrive unreserved, too long and unused money blocks delivery. CPM holds can expire after a few minutes. CPC holds are statistical, so they bound spend on average, not in the worst case. Redis replication is asynchronous, so a failover can lose recent holds. All of these produce over-delivery, never over-billing, because the invoice is capped in the ledger.
+
+### Round 4: events are lost or repeated
+
+Browsers retry, users double-click, consumers crash mid-batch, and someone replays a click URL in a loop.
+
+**Fix.** The collector verifies the token, appends the event to a replicated Kafka topic (`acks=all`, `min.insync.replicas=2` with replication factor 3, section 02 chapter 2), and only then answers. The collector does not try to deduplicate. Duplicates are removed where money is counted, by the unique key in the ledger.
+
+<a id="fig-cs-ads-pipeline"></a>
+**Figure 10.8.4: one durable log feeding billing, reporting and archive independently**
+
+```mermaid
+flowchart LR
+    Client["Browser"] --> Col["Collectors<br/>verify token"]
+    Col --> Log["Event log<br/>keyed by campaign_id"]
+    Log --> Bill["Billing consumers"]
+    Bill --> Ledger[("Ledger<br/>sharded by campaign_id")]
+    Log --> Rep["Stream aggregation"]
+    Rep --> CH[("Reporting store")]
+    Log --> Arch[("Object storage<br/>raw events")]
+    Arch --> Recon["Daily reconciliation"]
+    Ledger --> Recon
+```
+
+**Cost.** Keying by `campaign_id` keeps a campaign's billing on one consumer and one ledger shard, but recreates the hot key (section 01 chapter 8). Large campaigns can be split over several partitions: the unique key and the additive update stay correct with concurrent consumers, at the price of contention on the `campaign_day` row.
+
+## Deep dive
+
+### Billing accuracy: deduplicate and count in one transaction
+
+Delivery is at-least-once (section 02 chapter 3). The billing consumer makes the effect count once by claiming the event and adding the money in the same transaction:
+
+```sql
+BEGIN;
+WITH fresh AS (
+    INSERT INTO charge (auction_id, event_type, auction_time,
+                        campaign_id, budget_date, amount_micros)
+    VALUES
+      ('7d9f1c2e-0000-4000-8000-000000000001', 'click',
+       '2026-03-02 10:15:00+00', 123, '2026-03-02', 1500000),
+      ('7d9f1c2e-0000-4000-8000-000000000001', 'click',
+       '2026-03-02 10:15:00+00', 123, '2026-03-02', 1500000)
+    ON CONFLICT DO NOTHING
+    RETURNING campaign_id, budget_date, amount_micros
+)
+UPDATE campaign_day AS d
+SET gross_micros = d.gross_micros + f.total
+FROM (SELECT campaign_id, budget_date, SUM(amount_micros) AS total
+      FROM fresh GROUP BY campaign_id, budget_date) AS f
+WHERE d.campaign_id = f.campaign_id AND d.budget_date = f.budget_date
+RETURNING d.campaign_id, d.gross_micros;
+COMMIT;
+```
+
+The batch above holds the same click twice and adds it once. Commit the Kafka offset only after the database commit. A crash in between redelivers the batch, the inserts conflict and nothing is added. No separate "seen" marker exists that could be written without the money. Since the redelivered batch returns no rows, the consumer then reads `gross_micros` to redo the Redis settlement.
+
+Details that decide whether this is right:
+
+- **Which event bills.** The consumer bills impressions only for CPM tokens and clicks only for CPC tokens. One auction yields at most one charge of each type.
+- **Budget date** is derived from `auction_time` in the advertiser's time zone, so a late event is charged to the day that served it. `campaign_day` rows are created before the day starts.
+- **Lowering a cap mid-day** must not reduce what is already owed: set the new cap to at least `LEAST(gross_micros, cap_micros)`.
+- **Retention.** Keep 7 daily partitions, and divert any event whose `auction_time` is older to manual review, because its duplicate may already be dropped. At 4×10⁹ rows of about 150 bytes, that is 600 GB per day and 4.2 TB for 7 days before indexes, spread over shards. Charging only CPM impressions and CPC clicks makes the real figure lower.
+- **Invalid traffic** (bots, click floods across many auctions) is not a duplicate problem. Filter the obvious cases before billing, and record later findings as append-only credits, never by editing charges.
+- **Reconciliation.** A daily job recomputes totals from the archived raw events, using the same rules, and compares them with the ledger. It catches bugs that idempotency cannot, such as a consumer that dropped events.
+
+The reporting store (for example ClickHouse, section 03 chapter 11) is not the billing source. Its merge-time deduplication is eventual, so dashboard numbers are labelled provisional.
+
+### The auction: comparing CPM with CPC
+
+Rank every candidate by **eCPM**, the expected revenue per thousand impressions. For CPM it is the bid. For CPC it is bid × predicted click probability × 1,000.
+
+| Ad | Bid | Predicted CTR | eCPM |
+|---|---|---|---|
+| A | $2.00 per click | 1% | $20 |
+| B | $15.00 per thousand | n/a | $15 |
+| C | $0.50 per click | 2% | $10 |
+
+A wins. With a second-price rule it pays just enough to beat B: $15 / (0.01 × 1,000) = $1.50 per click, never more than its bid, and subject to a floor price. This is for a single slot. With several slots, the generalized second-price auction does not make truthful bidding the best strategy, and first-price auctions are a common alternative that is simpler to explain but pushes bidders to shade their bids.
+
+The model is now part of billing and pacing: if predicted CTR is twice the real one, CPC ads win too often and their holds are too large. Monitor predicted against observed clicks per model version, and roll models out gradually (section 05 chapter 9).
+
+## Failure modes
+
+| What fails | Behaviour | Why acceptable |
+|---|---|---|
+| Feature store slow | Contextual-only model | Lower relevance, ads still serve |
+| Redis budget shard down | Campaigns with plenty of budget left (per the last pacer update) serve at a reduced rate without holds, campaigns near their cap stop | Over-delivery is limited and never billed |
+| Redis failover loses holds | Some money is reserved twice | Ledger cap protects the advertiser |
+| Pacer down | Servers keep the last probability, then lower it after a timeout | Under-delivery is safer than a flat-out spend |
+| Config deltas stall | Lagging server leaves rotation. If all lag, the source is at fault: keep serving, honour a separately delivered kill list, alert | Avoids turning a stale index into a full outage |
+| Kafka unavailable to a collector | Spool to local disk, redirect the click anyway, forward later | The user is not blocked. Events on a lost disk are lost revenue |
+| Billing consumer crashes | Batch is redelivered | The unique key absorbs it |
+| Ledger shard down | Consumers stop and lag grows, pacing sees stale spend | Events wait in the log. Retention must exceed the worst outage |
+| Unparseable event | Dead letter topic with alert (section 02 chapter 4) | Other events continue. It must be replayed, or money is lost |
+
+## Rejected options
+
+| Option | Why not here | When it would be right |
+|---|---|---|
+| Strongly consistent budget check against the ledger per request | Hot row and added latency on every request | Few requests with large value each |
+| Per-server budget leases instead of central holds | Small budgets fragment across 80 servers and unused leases strand money | Very large budgets, or a Redis call that does not fit the latency budget |
+| Deduplicate only in the collector with Redis `SET NX` | Marking an event seen before it is durably queued loses it on a crash | As a best-effort volume filter that fails open, after the durable append |
+| Stream processor state as the only deduplication for billing | Correctness then depends on checkpoint and sink configuration and on state retention | Reporting, or with a transactional sink whose guarantees you have tested |
+| Bill from the reporting store | Deduplication is eventual and rows can be rewritten | Never for invoices |
+
+## Follow-ups
+
+- **External bidders (real-time bidding).** Fan out in parallel with a per-bidder deadline, drop late bids, circuit-break slow bidders, and meter their spend separately.
+- **Frequency capping** ("show a user this ad at most three times a day"). A per-user counter in the feature store, incremented when the ad is served. It is approximate across regions.
+- **Multiple regions.** Give each region a share of each daily budget, held and capped regionally, and rebalance periodically. The sum of the regional caps must never exceed the campaign cap, so move budget only by first reducing the donor.
+- **Prepaid accounts.** Add an account balance check, which spans campaigns and therefore shards. Holds and a periodic, conservative allocation per shard work the same way.
+- **Conversions billed days later.** The deduplication window, token expiry and budget attribution all have to grow.
+
+## Common Mistakes
+
+- Promising that a budget is never exceeded in delivery, without saying what happens to ads already served.
+- Checking the remaining budget and then decrementing it in two separate steps.
+- Marking a click as processed before the charge is committed.
+- Using arrival time for the budget day, so late events move money between days.
+- Ranking CPC bids against CPM bids without a click probability.
+- Treating dashboard counts as invoice amounts.
+- Designing the event pipeline in detail and never stating the serving latency budget.
+
+## Key Takeaways
+
+- Split the system by guarantee: serving is fast and tolerates staleness, billing is slower and transactional.
+- Pacing shapes delivery, holds bound what is in flight, and the ledger cap protects the invoice. Only the last is a guarantee.
+- Delivery is at-least-once. The charge insert and the spend update share a transaction, keyed by identifiers fixed at auction time.
+- Keep the serving path in memory, and push configuration to it with a bounded and monitored lag.
+- Name over-delivery as a cost you measure, not a bug you claim to have removed.
