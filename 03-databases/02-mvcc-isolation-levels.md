@@ -189,8 +189,10 @@ garbage collector, and understanding that VACUUM exists *because of* MVCC
 piece of knowledge worth having explicitly: a long-running transaction
 that never commits (or a standby reporting an old snapshot back through
 `hot_standby_feedback`) prevents VACUUM from reclaiming dead tuples it
-might still need to preserve for that snapshot, and this is a very common,
-very real cause of
+might still need to preserve for that snapshot. So can an inactive
+replication slot still holding an `xmin` (check `pg_replication_slots`),
+for example one left behind by a standby that used
+`hot_standby_feedback`. This is a very common, very real cause of
 production Postgres performance degradation — table and index bloat from
 a stuck long-running transaction — that's directly explained by the MVCC
 mechanics in this chapter.
@@ -265,9 +267,10 @@ you do.
 - "Your production Postgres database has developed severe table bloat and
   degraded query performance over the past week, with no obvious increase
   in write volume. Walk me through your investigation, connecting it back
-  to MVCC." (Expected: check for a long-running or prepared transaction, or
-  a standby's `hot_standby_feedback`, preventing VACUUM from reclaiming
-  dead tuples.)
+  to MVCC." (Expected: check for a long-running or prepared transaction, a
+  standby's `hot_standby_feedback`, or an inactive replication slot still
+  holding an `xmin` (check `pg_replication_slots`), preventing VACUUM from
+  reclaiming dead tuples.)
 - "Your team just switched a critical transaction to Serializable
   isolation, and you're now seeing a small but nonzero rate of transaction
   failures under concurrent load. Is this a regression? What should the

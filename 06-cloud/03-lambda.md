@@ -40,7 +40,7 @@ which is exactly Lambda's concurrency model.
 
 A Lambda function is handler code plus configuration (allocated memory,
 which proportionally determines CPU and network bandwidth; a timeout up
-to 15 minutes on default compute; Lambda Managed Instances allow up to
+to 30 minutes on default compute; Lambda Managed Instances allow up to
 90 minutes for asynchronous and event source mapping invocations, and
 durable functions can span up to a year across many invocations). How it
 gets invoked, and what happens if it fails,
@@ -213,7 +213,7 @@ class selection), applied to the compute layer.
 
 | Decision | Gains | Costs |
 |---|---|---|
-| Lambda | Zero idle cost, scales to zero and to very high concurrency automatically, no server management | Cold starts, 15-minute max per invocation on default compute, per-invocation cost exceeds always-on compute at sustained high/predictable load |
+| Lambda | Zero idle cost, scales to zero and to very high concurrency automatically, no server management | Cold starts, 30-minute max per invocation on default compute, per-invocation cost exceeds always-on compute at sustained high/predictable load |
 | Provisioned concurrency | Eliminates cold start for latency-sensitive paths | Billed continuously for reserved capacity — reintroduces the idle-cost Lambda otherwise avoids |
 | Reserved concurrency | Guarantees a function's capacity slice; caps its blast radius on the shared account pool | Reduces the concurrency pool available to every other function by that reserved amount |
 | Always-on compute (EC2/ECS) at sustained high load | Cheaper per unit of steady, predictable throughput | Pays for provisioned capacity even during idle/low-traffic periods |
@@ -221,7 +221,7 @@ class selection), applied to the compute layer.
 ## When you would NOT reach for Lambda
 
 Lambda is a poor fit for processes that genuinely need to run longer
-than the 15-minute per-invocation cap of default compute (a long batch
+than the 30-minute per-invocation cap of default compute (a long batch
 job, a persistent streaming consumer holding open state), for workloads
 needing consistently low latency on every single request without the
 ongoing cost of provisioned concurrency, for workloads needing
@@ -289,8 +289,8 @@ shape of traffic.
   synchronous, asynchronous, and poll-based invocation.
 - Treats Lambda as strictly cheaper than always-on compute in every
   scenario, with no mention of the sustained-high-throughput crossover.
-- Proposes Lambda for a workload requiring more than 15 minutes of
-  continuous execution without acknowledging the 15-minute limit of
+- Proposes Lambda for a workload requiring more than 30 minutes of
+  continuous execution without acknowledging the 30-minute limit of
   default compute.
 
 ## Key Takeaways

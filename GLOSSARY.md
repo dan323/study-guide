@@ -389,7 +389,7 @@ be sparse until more of `01-distributed-systems/` exists.
   `05-system-design/07-circuit-breakers-bulkheads-retries.md`.
 - **Deploy vs. release** — the core distinction feature flags formalize:
   shipping code (deploy) is independent of exposing its functionality to
-  users (release), enabling instant, deploy-free rollback. See
+  users (release), enabling fast, deploy-free rollback. See
   `05-system-design/08-feature-flags.md`.
 - **Canary deployment** — routing a small, gradually increasing fraction
   of traffic to a new version first, bounding blast radius during the

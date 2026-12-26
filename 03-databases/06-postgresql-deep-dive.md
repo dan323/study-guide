@@ -55,7 +55,9 @@ snapshot or transaction ID, a long-running analytical query, or a
 forgotten prepared transaction) can block vacuum from reclaiming *any* dead
 tuples newer than that transaction's snapshot, across the entire database,
 not just the table that transaction happens to be touching. A standby with
-`hot_standby_feedback` on can do the same from another machine. A stalled
+`hot_standby_feedback` on can do the same from another machine, and if it
+used a physical replication slot, that slot keeps holding its `xmin` after
+the standby disconnects (check `pg_replication_slots`). A stalled
 logical replication slot is a different problem: it mainly retains WAL,
 which can fill the disk, and holds back only system-catalog cleanup.
 `VACUUM FULL` additionally rewrites the table entirely to
@@ -187,8 +189,9 @@ point where its architecture is genuinely being stretched, is not.
 - "A table's query performance has steadily degraded over weeks despite
   no data growth. `VACUUM` seems to be running on schedule. What's your
   next diagnostic step?" (Expected: check for a long-running or prepared
-  transaction, or `hot_standby_feedback` from a standby, blocking vacuum's
-  ability to reclaim tuples.)
+  transaction, `hot_standby_feedback` from a standby, or an inactive
+  replication slot still holding an `xmin` (check `pg_replication_slots`),
+  blocking vacuum's ability to reclaim tuples.)
 - "You need to support efficient search over a JSONB column containing
   semi-structured event metadata. Walk through your indexing choice and
   why a plain B-tree wouldn't work well here."
