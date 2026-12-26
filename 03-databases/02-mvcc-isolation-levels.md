@@ -189,13 +189,13 @@ garbage collector, and understanding that VACUUM exists *because of* MVCC
 piece of knowledge worth having explicitly: a long-running transaction
 that never commits (or a standby reporting an old snapshot back through
 `hot_standby_feedback`) prevents VACUUM from reclaiming dead tuples it
-might still need to preserve for that snapshot. So can an inactive
-replication slot still holding an `xmin` (check `pg_replication_slots`),
-for example one left behind by a standby that used
-`hot_standby_feedback`. This is a very common, very real cause of
+might still need to preserve for that snapshot. This is a very common, very real cause of
 production Postgres performance degradation — table and index bloat from
 a stuck long-running transaction — that's directly explained by the MVCC
-mechanics in this chapter.
+mechanics in this chapter. An inactive replication slot still holding an
+`xmin` (check `pg_replication_slots`), for example one left behind by a
+standby that used `hot_standby_feedback`, can block VACUUM in the same
+way.
 
 ### Serializable isolation, implemented without pure locking
 
