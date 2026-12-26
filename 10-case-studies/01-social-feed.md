@@ -231,8 +231,9 @@ into a precomputed feed for each follower. A read becomes one range query
 on one key: 70,000 per second instead of 14 million.
 
 Each feed is a Redis sorted set (section 03 chapter 7), `tl:{user_id}`,
-with the post's millisecond timestamp as score and
-`<post_id>:<author_id>` as member, the post ID zero-padded to 19 digits.
+with `<post_id>:<author_id>` as member, the post ID zero-padded to 19
+digits. The score, `created_ms`, is the millisecond timestamp extracted from
+`post_id`, not the `created_at` column, which comes from a different clock.
 The full 64-bit ID cannot be the score: scores are doubles and lose integer
 precision above 2^53. Equal scores sort by member, and the fixed-width
 prefix keeps ID order. The author ID is there because posts are sharded by
@@ -325,11 +326,12 @@ commits, the post service overwrites the cache entry with a tombstone, and
 a consumer of the `post_deleted` event writes it again in case the service
 crashed in between. Cache fills use `SET ... NX`, so a reader that loaded
 the row just before the delete cannot overwrite the tombstone. Keep the
-tombstone (say 1 hour) much longer than any in-flight fill or replica lag.
-Entries also expire after a few minutes, which bounds the damage if an
+tombstone (say 1 hour) much longer than any in-flight cache write or replica
+lag. Entries also expire after a few minutes, which bounds the damage if an
 invalidation is lost. The post service writes each new post into the cache,
-and a miss reads a replica of the author's shard, asking the primary if the
-replica does not have the row yet.
+also with `SET ... NX`, because the author may delete the post while the
+create request is still running. A miss reads a replica of the author's
+shard, asking the primary if the replica does not have the row yet.
 
 ### Round 4: writes pile onto one post
 
@@ -354,13 +356,17 @@ reconciled incremental counter.
 20 posts is 1.4 million point lookups per second at peak. Send them to
 replicas of the like shards, batched by shard for each page. They are still
 1.4 million lookups, so size the replicas for it. So that the user's own
-action shows at once, a like or unlike also writes its new state to
-`mylikes:{user_id}` in the feed store, a hash from post ID to liked or not
-that expires 10 minutes after the last write. It is written after the commit
-and before the response, and overrides what a replica says, at the cost of
-one more lookup per page. It is best
-effort: if the key is lost or a replica lags longer than that, the button
-can briefly show the old state.
+action shows at once, a like or unlike also writes its new state (liked or
+not) to its own key in the feed store, `mylike:{user_id}:{post_id}`, with
+a 10 minute expiry, so no key collects old entries. It is written after the
+commit and before the response, and overrides what a replica says. The keys
+of one reader share a shard (hash on the user ID), at the cost of one more
+batched lookup per page. It is best effort. The button can show the old
+state if the key is lost and the replica has not caught up, or if a replica
+lags longer than the expiry. These writes are also not ordered like the
+commits: after a like and an unlike that run concurrently, or a crash
+between commit and write, the key can hold the older state and override a
+correct replica until it expires.
 
 The follower list of a large account is also one enormous partition
 (section 03 chapter 10, wide partitions). Store it as
@@ -471,7 +477,8 @@ flowchart TD
 ```
 
 The range query is `ZRANGE tl:{user_id} <cursor_ms> (1 BYSCORE REV LIMIT
-0 40`, with `+inf` as `<cursor_ms>` on the first page. The lower bound `(1`
+0 40`, where `<cursor_ms>` is the millisecond timestamp extracted from the
+cursor's post ID, or `+inf` on the first page. The lower bound `(1`
 means "above 1", which keeps the marker `S` (score 0 or 1) out of the
 page. The upper bound is inclusive, so discard IDs at or above the cursor,
 and over-fetch so filtering still leaves 20. If it does not, fetch the next
@@ -551,7 +558,7 @@ lost window is shorter than the rewind.
 | Synchronous fan-out in the post request | Post latency grows with follower count | Groups with a small hard member limit |
 | Delete by rewriting every feed | As expensive as the fan-out, and races with it | A requirement to physically purge IDs, run as an extra cleanup job |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **Ranked feed.** The merge becomes candidate generation, followed by
   scoring. Cursors by post ID stop working, so store a short-lived ranked
