@@ -100,10 +100,14 @@ foreign key cannot point into another tenant.
 ```sql
 CREATE TABLE receipt (
   tenant_id uuid, receipt_id uuid, owner_id uuid NOT NULL,
-  object_key text NOT NULL, sha256 bytea, extracted jsonb,
+  upload_key text NOT NULL,          -- the only key the client can write
+  upload_expires_at timestamptz NOT NULL,
+  object_key text,                   -- server-only copy, set on complete
+  sha256 bytea, extracted jsonb,
   status text NOT NULL CHECK (status IN
     ('PENDING_UPLOAD','UPLOADED','EXTRACTING','EXTRACTED','FAILED')),
   attempt int NOT NULL DEFAULT 0, lease_until timestamptz,
+  CHECK (status = 'PENDING_UPLOAD' OR object_key IS NOT NULL),
   PRIMARY KEY (tenant_id, receipt_id));
 
 CREATE TABLE expense_report (
@@ -128,12 +132,14 @@ CREATE TABLE reimbursement_item (
   tenant_id uuid, item_id uuid, batch_id uuid NOT NULL,
   report_id uuid NOT NULL, amount_minor bigint NOT NULL,
   currency char(3) NOT NULL,
-  status text NOT NULL CHECK (status IN ('INCLUDED','PAID','RETURNED')),
+  status text NOT NULL CHECK (status IN
+    ('INCLUDED','PAID','RETURNED','CANCELLED')),
   PRIMARY KEY (tenant_id, item_id),
   FOREIGN KEY (tenant_id, report_id) REFERENCES expense_report);
 
 CREATE UNIQUE INDEX one_live_item_per_report
-  ON reimbursement_item (tenant_id, report_id) WHERE status <> 'RETURNED';
+  ON reimbursement_item (tenant_id, report_id)
+  WHERE status NOT IN ('RETURNED','CANCELLED');
 ```
 
 The remaining tables, keyed the same way:
@@ -145,7 +151,7 @@ The remaining tables, keyed the same way:
 | `audit_event` | Report month, report, sequence, actor, action, details, hashes |
 | `outbox` | Events to publish |
 | `idempotency_key` | Per user and key: request hash and response |
-| `reimbursement_batch` | Status (`BUILDING`, `READY`, `SENDING`, `ACCEPTED`, `NEEDS_REVIEW`), file key and hash |
+| `reimbursement_batch` | Status (`BUILDING`, `READY`, `SENDING`, `ACCEPTED`, `REJECTED`, `NEEDS_REVIEW`), file key and hash |
 
 An idempotency key is claimed by inserting it, with `ON CONFLICT DO
 NOTHING`, in the same transaction as the change it protects (section 05
@@ -189,7 +195,7 @@ stateDiagram-v2
     REJECTED --> DRAFT: revise, version + 1
     APPROVED --> BATCHED: added to a batch
     BATCHED --> PAID: payment confirmed
-    BATCHED --> APPROVED: payment returned
+    BATCHED --> APPROVED: batch refused or payment returned
 ```
 
 ## Stress it
@@ -202,14 +208,25 @@ connections are held open at once, and approvals share those servers.
 
 **Fix.** The service authorizes, then the client uploads straight to object
 storage using a presigned request scoped to one object key, with a size
-limit and a short expiry. The `complete` call marks the receipt `UPLOADED`
-after the service checks the object, and in the same transaction writes an
-outbox row (section 02 chapter 5).
+limit and a short expiry.
+
+Such a grant can be used again until it expires, so the client could swap the
+image after it was checked or approved. On `complete`, the service therefore
+asks the object store to copy the object to a new key that no grant covers,
+and checks that copy. It then sets `object_key` and `UPLOADED` with an update
+that requires `PENDING_UPLOAD`, and writes an outbox row in the same
+transaction (section 02 chapter 5). Scanning, hashing, extraction and
+downloads read only `object_key`. Each call copies to a fresh key, so a
+concurrent or repeated `complete` cannot overwrite the winner's copy.
 
 **Cost.** The service no longer sees the bytes, so type checks, malware
-scanning and hashing happen afterwards. Clients disappear mid-flow, so a
-sweeper must find `PENDING_UPLOAD` rows, complete those whose object exists
-and expire the rest with their objects.
+scanning and hashing happen afterwards. The copy is an extra storage request
+per receipt, and unused uploads and losing copies need cleaning up. Clients
+disappear mid-flow, so a sweeper looks for `PENDING_UPLOAD` rows whose
+`upload_expires_at` passed more than a safety margin ago, which leaves time
+for an upload that started just before expiry. It completes those whose
+object exists, in the same way as `complete`, and deletes the rest with their
+objects.
 
 ### Round 2: the OCR quota
 
@@ -236,16 +253,33 @@ UPDATE receipt
    SET status = 'EXTRACTING', attempt = attempt + 1,
        lease_until = now() + interval '2 minutes'
  WHERE tenant_id = $1 AND receipt_id = $2
+   AND attempt < $3                      -- maximum attempts
    AND (status = 'UPLOADED'
         OR (status = 'EXTRACTING' AND lease_until < now()))
 RETURNING attempt;
 ```
 
-The result is written only `WHERE attempt = $3`, so a stalled worker cannot
-overwrite a newer attempt. A crashed worker leaves an expired lease, which a
-sweeper requeues. The provider can be called, and billed, more than once for
-a receipt. Retry with backoff and jitter, and dead-letter receipts that
-keep failing (section 02 chapter 4).
+The result is written only while the status is still `EXTRACTING` and
+`attempt` equals the number the claim returned, so a stalled worker cannot
+overwrite a newer attempt or a final `FAILED`. On an error, the worker
+applies the same condition and sets the receipt back to `UPLOADED` for a
+retry with backoff and jitter, or to `FAILED` if that was the last attempt
+(section 02 chapter 4).
+
+A crashed worker records nothing and leaves an expired lease. A receipt that
+crashes every worker must still stop, so the sweeper first gives up on those
+with no attempts left, then requeues the other expired ones:
+
+```sql
+UPDATE receipt
+   SET status = 'FAILED'
+ WHERE status = 'EXTRACTING' AND lease_until < now()
+   AND attempt >= $1;                    -- the same maximum
+```
+
+The limit is stored on the row, so publishing a fresh message does not reset
+it. The provider can still be called, and billed, several times for one
+receipt, but not without bound.
 
 <a id="fig-cs-expense-extraction"></a>
 **Figure 10.6.3: direct upload followed by asynchronous extraction**
@@ -262,6 +296,7 @@ sequenceDiagram
     S-->>C: receipt ID and presigned upload
     C->>O: upload image
     C->>S: complete
+    S->>O: copy to a server-only key and check it
     S->>Q: event via outbox relay
     W->>Q: receive
     W->>S: claim receipt with lease
@@ -276,9 +311,11 @@ they fill empty fields and never overwrite what the user typed.
 ### Round 3: one tenant floods the queue
 
 **What breaks.** The largest tenant has 100,000 employees, so about 300,000
-receipts in the two-day window. If they upload in one morning, a single FIFO
-(first in, first out) queue puts every other tenant behind 300,000 / 60 =
-5,000 seconds, about 83 minutes.
+receipts in the two-day window. If they arrive all at once, for example as a
+bulk import, a single FIFO (first in, first out) queue puts every later
+arrival behind 300,000 / 60 = 5,000 seconds, about 83 minutes. Spread over a
+4-hour morning they are only about 21 per second (300,000 / 14,400), which
+builds no queue alone but takes a third of the shared quota.
 
 **Fix.** Queue per tenant, and let a scheduler take from the non-empty
 queues in weighted round-robin, with a cap per tenant. This is the bulkhead
@@ -390,6 +427,9 @@ sequenceDiagram
     alt acknowledged
         P-->>J: accepted
         J->>DB: batch ACCEPTED
+    else refused
+        P-->>J: whole batch refused
+        J->>DB: batch REJECTED, release reports
     else timeout or crash
         J->>P: query status by batch ID
         alt partner knows the batch
@@ -405,7 +445,19 @@ sequenceDiagram
 "Never arrived" is safe to act on only if the earlier request can no longer
 land, or the partner rejects a repeated reference. Otherwise go to review.
 `ACCEPTED` is not `PAID`: items become `PAID` or `RETURNED` from later
-status reports. A returned item frees its report for a new batch. A manual
+status reports. A returned item frees its report for a new batch.
+
+The partner can also refuse a whole batch, at once or in a later status
+report: a bad file format, invalid account data, insufficient funds. One
+transaction then moves the batch to `REJECTED`, its items to `CANCELLED` and
+its reports from `BATCHED` back to `APPROVED`, with the audit and outbox
+rows. After the cause is fixed, they go into a new batch with a new ID.
+
+A person resolves `NEEDS_REVIEW` with the partner. If the partner has the
+batch, it becomes `ACCEPTED`. It is rejected and its reports released, as
+above, only once the partner confirms that nothing in it has been or will be
+paid. Silence is not a refusal. Both updates require the batch to still be in
+the expected status, so two reviewers cannot resolve it twice. A manual
 download has no protocol at all, so record who downloaded which hash and
 rely on the finance process not to load it twice.
 
@@ -460,10 +512,11 @@ receipts with per-tenant data keys wrapped by a key management service
 | Database primary fails | Writes stop | Fail over. With asynchronous replication recent commits can be lost, so use synchronous replication for this data |
 | Outbox relay down | No extraction or notifications | Rows wait, alert on the oldest unpublished row |
 | Relay publishes twice | Duplicate events | Consumers claim or deduplicate (section 02 chapter 3). A rare duplicate email is accepted |
-| Worker dies mid-extraction | Receipt stuck | Lease expires, sweeper requeues |
+| Worker dies mid-extraction | Receipt stuck | Lease expires, sweeper requeues, or marks `FAILED` after the last attempt |
 | Bad policy published | Wrong blocks or approvals | Versioned, so publish the previous document as a new version and list affected reports |
 | Exchange rate feed stale | Cannot convert | Hold submission of foreign lines, never guess a rate |
 | Export send ambiguous | Unknown payment state | Query, then review queue |
+| Partner refuses the batch | Nobody in it is paid | Mark `REJECTED`, release the reports, fix and batch again |
 
 ## Rejected options
 
@@ -487,6 +540,21 @@ receipts with per-tenant data keys wrapped by a key management service
 - **A budget that blocks spending.** Reports now contend on one budget row.
   Use a conditional decrement in the approval transaction.
 
+## Common Interview Questions
+
+- How do you stop a manager from approving an amount they never saw? The
+  decision names the report version, and a conditional update rejects a stale
+  one.
+- How do you avoid paying the same report twice? A conditional status change
+  and a partial unique index guard batching, and an ambiguous send is queried
+  before any resend.
+- Why not call OCR during the upload? The quota is far below the peak rate,
+  so users would wait on the provider or be refused.
+- How do you explain an approval two years later? From the pinned policy
+  version, exchange rate, receipt copy and audit events.
+- How do you keep one tenant's data from another? Tenant-led keys, row-level
+  security, and the tenant in object paths, caches and queues.
+
 ## Common Mistakes
 
 - Letting an approval apply to whatever the report says now.
@@ -495,6 +563,17 @@ receipts with per-tenant data keys wrapped by a key management service
 - Retrying a timed-out payment file without knowing whether it arrived.
 - Treating a `tenant_id` column as isolation.
 - Calling an audit table tamper-proof because the application only inserts.
+
+## Red Flags
+
+- "The upload URL expires soon, so the receipt cannot change." It can be
+  overwritten until then.
+- "The queue will absorb month end." A queue hides a quota shortfall as hours
+  of delay.
+- "If the payment file times out, we send it again." Without asking the
+  partner, this can pay everyone twice.
+- A state machine with no way out of a refused batch or a receipt that always
+  crashes its worker.
 
 ## Key Takeaways
 
@@ -506,4 +585,7 @@ receipts with per-tenant data keys wrapped by a key management service
 - Duplicate payment is prevented by atomic claims, a recoverable sending
   state and the partner's cooperation. Where the partner gives none, a human
   decides.
+- Every waiting state needs a way out: retries have a limit, and a refused
+  batch releases its reports.
+- What was approved must not change, including the receipt image.
 - Isolation and audit need layers, and each layer has a stated limit.
