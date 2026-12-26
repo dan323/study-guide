@@ -77,14 +77,14 @@ flowchart TD
 | `07-kubernetes/`          | Pods, Deployments, Services, Ingress, StatefulSets, DaemonSets, Jobs, volumes, autoscaling, networking                                                                                                                                                                   |
 | `08-observability/`       | Logging, metrics, tracing, Prometheus, Grafana, OpenTelemetry, Jaeger, SLIs/SLOs/SLAs                                                                                                                                                                                    |
 | `09-security/`            | OAuth, OIDC, JWT, mTLS, secrets management, encryption, PCI, GDPR, authn/authz                                                                                                                                                                                           |
-| `10-case-studies/`        | (Planned) Full system designs: a microblogging/social feed platform, a mobile messaging platform, a ride-hailing platform, a video-sharing platform, a cloud file storage/sync platform, expense management, payments, ad platform, notifications, metrics platform, feature flags |
+| `10-case-studies/`        | Full system designs: a microblogging/social feed platform, a mobile messaging platform, a ride-hailing platform, a video-sharing platform, a cloud file storage/sync platform, expense management, payments, ad platform, notifications, metrics platform, feature flags |
 | `11-staff-interview/`     | What differentiates a Staff interview from a Senior interview: architecture reviews, driving consensus, tradeoff communication, migrations, incident response, postmortems, org design                                                                                   |
-| `12-figure-index/`        | Every code example and diagram in the handbook, indexed by language (for examples) and by section (for diagrams), with hyperlinks back to each one                                                                                                                       |
+| `12-figure-index/`        | Code examples and diagrams (captioned examples only for case studies), indexed by language (for examples) and by section (for diagrams), with hyperlinks back to each one                                                                                                                       |
 
 See [ROADMAP.md](ROADMAP.md) for what is written, in progress, and planned.
 See [GLOSSARY.md](GLOSSARY.md) for terminology introduced across chapters.
-See [12-figure-index/README.md](12-figure-index/README.md) for every code
-example and diagram, indexed and linked.
+See [12-figure-index/README.md](12-figure-index/README.md) for the
+index of code examples and diagrams.
 
 ## Conventions used throughout
 

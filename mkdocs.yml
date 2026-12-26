@@ -96,6 +96,18 @@ nav:
       - 09-security/05-encryption.md
       - 09-security/06-abuse-rate-limiting.md
       - 09-security/07-pci-gdpr.md
+  - Case Studies:
+      - 10-case-studies/01-social-feed.md
+      - 10-case-studies/02-mobile-messaging.md
+      - 10-case-studies/03-ride-hailing.md
+      - 10-case-studies/04-video-sharing.md
+      - 10-case-studies/05-file-sync.md
+      - 10-case-studies/06-expense-management.md
+      - 10-case-studies/07-payment-processing.md
+      - 10-case-studies/08-ad-platform.md
+      - 10-case-studies/09-notification-system.md
+      - 10-case-studies/10-metrics-platform.md
+      - 10-case-studies/11-feature-flags.md
   - Staff Interview:
       - 11-staff-interview/01-staff-vs-senior.md
       - 11-staff-interview/02-technical-leadership-architecture-reviews.md

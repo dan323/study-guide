@@ -32,6 +32,7 @@ SECTION_CHAPTER = {
     "07-kubernetes": 7,
     "08-observability": 8,
     "09-security": 9,
+    "10-case-studies": 10,
     "11-staff-interview": 11,
 }
 
