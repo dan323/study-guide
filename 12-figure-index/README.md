@@ -194,9 +194,9 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 6.5.3: a signed URL — the edge validates the signature and expiry itself, without a round trip to the origin](../06-cloud/05-cloudfront.md#fig-cloudfront-signed-url) — *CloudFront*
 - [Figure 6.6.1: ECS — a cluster of services, each maintaining a desired task count behind a load balancer](../06-cloud/06-ecs-vs-eks.md#fig-ecs-architecture) — *ECS vs. EKS*
 - [Figure 6.6.2: EKS — a fully managed control plane, with worker capacity from managed nodes, self-managed nodes, or Fargate](../06-cloud/06-ecs-vs-eks.md#fig-eks-architecture) — *ECS vs. EKS*
-- [Figure 6.7.1: GCP's IAM bindings inherit down the resource hierarchy by default; Organization Policies restrict, the same shape as AWS SCPs](../06-cloud/07-gcp.md#fig-gcp-iam-hierarchy) — *GCP: Equivalents and Differences*
+- [Figure 6.7.1: GCP's IAM bindings inherit down the resource hierarchy by default; deny policies cap access, Organization Policies constrain resource configuration](../06-cloud/07-gcp.md#fig-gcp-iam-hierarchy) — *GCP: Equivalents and Differences*
 - [Figure 6.7.2: GCP Pub/Sub's native per-subscription durability vs. AWS's SNS+SQS composition for the same durable fan-out](../06-cloud/07-gcp.md#fig-pubsub-unified-vs-sns-sqs) — *GCP: Equivalents and Differences*
-- [Figure 6.8.1: Entra ID (who exists) is a separate service from Azure RBAC (what they can do), unlike AWS/GCP's single unified IAM](../06-cloud/08-azure.md#fig-azure-identity-vs-rbac) — *Azure: Equivalents and Differences*
+- [Figure 6.8.1: Entra ID (who exists) is a separate service from Azure RBAC (what they can do)](../06-cloud/08-azure.md#fig-azure-identity-vs-rbac) — *Azure: Equivalents and Differences*
 - [Figure 6.8.2: Azure's messaging split — four services differentiated by broker feature richness, not by delivery model alone](../06-cloud/08-azure.md#fig-azure-messaging-four-services) — *Azure: Equivalents and Differences*
 
 ### 07 - Kubernetes
@@ -247,7 +247,7 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 9.1.1: coarse checks at the edge, object-level checks next to the data](../09-security/01-authentication-authorization.md#fig-authz-layers) — *Authentication vs. Authorization*
 - [Figure 9.1.2: the service enforces, the policy engine decides, and the default is deny](../09-security/01-authentication-authorization.md#fig-policy-decision) — *Authentication vs. Authorization*
 - [Figure 9.2.1: authorization code flow with PKCE — the code is useless without the verifier](../09-security/02-oauth-oidc-jwt.md#fig-oauth-code-pkce) — *OAuth, OIDC, and JWT*
-- [Figure 9.2.2: refresh token rotation turns theft into a detectable event](../09-security/02-oauth-oidc-jwt.md#fig-refresh-rotation) — *OAuth, OIDC, and JWT*
+- [Figure 9.2.2: refresh token rotation can expose theft when a used token reappears](../09-security/02-oauth-oidc-jwt.md#fig-refresh-rotation) — *OAuth, OIDC, and JWT*
 - [Figure 9.3.1: three separate checks on one internal call](../09-security/03-mtls-zero-trust.md#fig-mtls-layers) — *mTLS and Workload Identity*
 - [Figure 9.3.2: automated rotation renews well before expiry](../09-security/03-mtls-zero-trust.md#fig-cert-rotation) — *mTLS and Workload Identity*
 - [Figure 9.4.1: a workload exchanges its platform identity for a short-lived secret](../09-security/04-secrets-management.md#fig-secret-fetch) — *Secrets Management*
@@ -270,7 +270,7 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 11.4.1: conclusion first, detail on demand](../11-staff-interview/04-communicating-tradeoffs.md#fig-tradeoff-message) — *Communicating Tradeoffs*
 - [Figure 11.4.2: name the pressures being traded and which one wins here](../11-staff-interview/04-communicating-tradeoffs.md#fig-decision-axes) — *Communicating Tradeoffs*
 - [Figure 11.5.1: the facade shifts traffic from the old system to the new one capability by capability](../11-staff-interview/05-migrations-legacy-systems.md#fig-strangler-fig) — *Migrations and Legacy Systems*
-- [Figure 11.5.2: each phase is verified and reversible before the next](../11-staff-interview/05-migrations-legacy-systems.md#fig-migration-phases) — *Migrations and Legacy Systems*
+- [Figure 11.5.2: each phase is verified and reversible until the old system is deleted](../11-staff-interview/05-migrations-legacy-systems.md#fig-migration-phases) — *Migrations and Legacy Systems*
 - [Figure 11.6.1: restore service first; find causes after](../11-staff-interview/06-incident-response-postmortems.md#fig-incident-lifecycle) — *Incident Response and Postmortems*
 - [Figure 11.6.2: separating coordination from hands-on work keeps both possible](../11-staff-interview/06-incident-response-postmortems.md#fig-incident-roles) — *Incident Response and Postmortems*
 - [Figure 11.7.1: platform and enabling teams reduce the load on teams that deliver to users](../11-staff-interview/07-organizational-design-technical-vision.md#fig-team-topology) — *Organizational Design and Technical Vision*
