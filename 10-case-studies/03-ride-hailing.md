@@ -213,9 +213,18 @@ sweeper from deleting a driver who pinged between its read and its delete.
 
 **What it costs.** Positions are volatile. After a node is lost, the index is
 partly empty until drivers ping again, about one ping interval once a
-replacement is serving. Two writes per ping means about 250,000 operations per
-second. At an assumed safe 100,000 per node, that needs at least 3 primaries,
-so run more for headroom and uneven load. The assignment truth is now in a
+replacement is serving.
+
+The geo sets are keyed by area, so they cannot answer "where is driver 42?",
+which the rider on a trip needs. So a ping from a driver on a trip also writes
+`driver:pos:{driver_id}` with a 15 s expiry, and `GET /v1/trips/{trip_id}`
+reads that key. A plain `SET ... EX 15` is enough: a rare late ping moves the
+marker back until the next one.
+
+Two writes per ping means about 250,000 operations per second, and at most
+375,000 if all 500,000 drivers were on trips. At an assumed safe 100,000 per
+node, that needs at least 4 primaries, so run more for headroom and uneven
+load. The assignment truth is now in a
 different store from the positions, and the two can disagree.
 
 ### Round 2: one city key is hot
@@ -465,9 +474,9 @@ name that region, and gateways forward to it.
 
 The rider still has to see a driver who has crossed the border. While on a
 trip, the app names the trip's home region on every location ping, and a gateway
-in any other region also forwards the ping there. The trip response reads the
-latest position the home region has for that driver, received directly or
-forwarded. A forwarded ping does not enter its geo index. If the link between
+in any other region also forwards the ping there. The home region writes it to
+`driver:pos:{driver_id}`, so the trip response reads the same key wherever the
+driver is. A forwarded ping does not enter the home region's geo index. If the link between
 the regions fails, the position shown goes stale until it recovers.
 
 The hard case is a driver who ends a trip in another region. The trip stays
