@@ -83,7 +83,10 @@ needed the first page).
   the position to resume from directly in terms of the last-seen item's
   own sort key (e.g., "give me items with an ID greater than X"), avoiding
   the "skip N rows" cost and largely avoiding the concurrent-write
-  inconsistency offset-based pagination suffers from, at the cost of not
+  inconsistency offset-based pagination suffers from (inserts and deletes
+  no longer shift later pages, though an item whose sort key is updated
+  mid-scan can still be skipped or repeated, and the sort key must be
+  unique or carry a unique tie-breaker), at the cost of not
   supporting arbitrary "jump to page 47" access patterns the way
   offset-based pagination superficially appears to (though that
   capability is rarely genuinely needed, and is often illusory even in
@@ -150,9 +153,11 @@ caused error), because this categorization has real, functional
 consequences beyond human readability: it's precisely the signal a
 well-behaved client's retry logic (section 02 chapter 4's retry-with-
 backoff discussion) should key off — retrying a 5xx (which might be
-transient) is often reasonable, while retrying a 4xx (which indicates the
-request itself is malformed or unauthorized) is not, since it will fail
-identically every time regardless of how many times it's retried. An API
+transient) is often reasonable, while retrying most 4xx responses (which
+indicate the request itself is malformed or unauthorized) is not, since
+they will fail identically every time. The notable exceptions are `429 Too
+Many Requests` (retry after waiting, honoring `Retry-After`) and `408
+Request Timeout`. An API
 returning `200 OK` with an error described only in the response body
 defeats this signal entirely, forcing every consumer to parse the
 response body just to determine success or failure — a common,
@@ -162,8 +167,9 @@ preference.
 ### Rate limiting and API contracts
 
 An API should communicate its rate limits explicitly, typically via
-standard response headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`,
-`Retry-After`) rather than leaving consumers to discover limits only by
+response headers — the widely used but non-standard `X-RateLimit-Limit` and
+`X-RateLimit-Remaining` conventions, plus the standard `Retry-After` —
+rather than leaving consumers to discover limits only by
 being rejected unpredictably — this is a direct extension of chapter 6 of
 this section's rate limiting discussion into the API contract itself,
 letting well-behaved clients self-regulate proactively rather than
@@ -175,7 +181,7 @@ system.
 | Decision | Gains | Costs |
 |---|---|---|
 | Resource-oriented REST design | Predictable, guessable API surface once the convention is understood | Some genuine actions don't map cleanly to CRUD and need a deliberate escape hatch |
-| Cursor-based pagination | Avoids expensive offset skips; consistent under concurrent writes | No arbitrary "jump to page N"; slightly more complex to implement than offset-based |
+| Cursor-based pagination | Avoids expensive offset skips; stable under concurrent inserts and deletes | No arbitrary "jump to page N"; slightly more complex to implement than offset-based |
 | Offset-based pagination | Simple, supports arbitrary page jumps | Expensive at high offsets; inconsistent under concurrent writes |
 | Additive, backward-compatible evolution | Avoids maintaining multiple live API versions | Not always possible for genuinely breaking changes |
 | Explicit versioning (URI or header) | Handles genuinely breaking changes cleanly | Ongoing maintenance burden of multiple live versions |

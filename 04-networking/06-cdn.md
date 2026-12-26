@@ -135,8 +135,10 @@ static asset's URL includes a version identifier or content hash — e.g.,
 object in place, a content change simply produces a *new* URL that's
 guaranteed to be an unconditional cache miss everywhere (no edge location
 has ever cached that exact URL before), while the *old* URL's cached
-copies remain valid indefinitely and harmlessly, since nothing references
-them anymore. This sidesteps the invalidation-propagation-timing problem
+copies remain valid and harmless. Cached HTML and already-open tabs can
+still request the old URL, though, so keep old assets deployed for a grace
+period, and give the referencing HTML a short TTL (or force revalidation)
+so clients pick up the new URL. This sidesteps the invalidation-propagation-timing problem
 entirely for content whose reference (a URL) can be changed alongside its
 content — a technique that doesn't work for content whose URL must stay
 fixed (an API endpoint whose path clients expect to remain stable), where

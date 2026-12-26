@@ -166,6 +166,10 @@ someone else's problem:
   being paid for, well after load has actually subsided. Cost-conscious
   autoscaling configuration treats scale-down responsiveness as
   deliberately as scale-up responsiveness, not as an afterthought.
+  "Aggressive" still needs guard rails: a stabilization window or cooldown
+  so capacity doesn't flap (the Kubernetes HPA defaults to 300 seconds for
+  scale-down), and connection draining so removed instances finish their
+  in-flight requests.
 
 ### The tradeoff underneath all of this
 

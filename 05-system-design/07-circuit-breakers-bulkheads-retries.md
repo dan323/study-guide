@@ -66,8 +66,9 @@ attempt 4: wait ~4s + random jitter
 A critical, frequently-missed refinement: retries should only be attempted
 for failures that are plausibly transient (network timeouts, 503s — 
 section 05 chapter 3's status-code-driven retry logic, applied here) and
-never for failures indicating the request itself is invalid (a 400-class
-error will fail identically on every retry) — and, per section 02 chapter
+never for failures indicating the request itself is invalid (most 400-class
+errors will fail identically on every retry; `429`, after the `Retry-After`
+delay, and `408` are the exceptions) — and, per section 02 chapter
 3, retried operations must be idempotent, or the retry itself becomes a
 correctness bug (a payment charged twice because a timed-out request
 actually succeeded server-side before the client gave up and retried).

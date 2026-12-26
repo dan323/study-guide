@@ -74,6 +74,11 @@ new IP address during a migration or failover) takes correspondingly
 longer to propagate to clients still holding a stale cached value — some
 clients may continue directing traffic to the old address for the entire
 remaining TTL window, even after the authoritative record has changed.
+The TTL is not an upper bound, either: already-open (pooled or
+keep-alive) connections never re-resolve the name, and some runtimes and
+resolvers cache answers longer than the TTL says. Cap connection
+lifetime, and decommission an old endpoint based on the traffic it is
+still receiving, not on the clock.
 A **short TTL** propagates changes faster but means every resolver must
 re-query the authoritative servers far more often, increasing both
 lookup latency exposure and load on the authoritative infrastructure.
@@ -84,8 +89,8 @@ caches time to expire the old, long-TTL value and replace it with the new
 short-TTL one before the change is actually needed), rather than lowering
 it at the moment of failover — lowering it only at the moment of need
 does nothing for clients that already cached the record under the old,
-longer TTL, which will keep serving the stale value for however much of
-that longer window remains.
+longer TTL, which will keep serving the stale value for at least however
+much of that longer window remains.
 
 ### DNS as a load-balancing and traffic-steering mechanism
 
@@ -105,8 +110,9 @@ stating precisely: DNS has **no visibility into whether the address it
 just returned is actually healthy** at the moment a client queries it —
 health checking, if any, happens on the DNS provider's side, deciding
 which addresses to serve, but a client that already cached a now-unhealthy
-address will keep using it until that record's TTL expires, regardless of
-what health checks are doing server-side in the meantime. This is exactly
+address will keep using it at least until that record's TTL expires (and
+often longer), regardless of what health checks are doing server-side in
+the meantime. This is exactly
 why DNS-based failover, however useful as one layer of a resilience
 strategy, is not a substitute for actual health-checking, connection-level
 load balancing (chapter 7 of this section) that can react to a specific
@@ -158,16 +164,16 @@ Concrete failure modes worth knowing precisely:
 
 | Decision | Gains | Costs |
 |---|---|---|
-| Long TTL | Most lookups served instantly from cache; less load on authoritative servers | Slow propagation of changes; stale cached values persist for the full TTL window |
+| Long TTL | Most lookups served instantly from cache; less load on authoritative servers | Slow propagation of changes; stale cached values persist for the full TTL window, sometimes longer |
 | Short TTL | Fast propagation of changes (failover, migration) | More frequent re-queries, more load on authoritative infrastructure, more lookup latency exposure |
-| DNS-based load balancing/failover | Simple, requires no additional traffic-path infrastructure | No real-time health awareness at the client's cached-record granularity; can route to an already-unhealthy target until TTL expires |
+| DNS-based load balancing/failover | Simple, requires no additional traffic-path infrastructure | No real-time health awareness at the client's cached-record granularity; can route to an already-unhealthy target until the TTL expires or longer |
 | DNSSEC | Cryptographic verification of DNS response authenticity | Incomplete internet-wide adoption; added operational complexity for signing and key management |
 
 ## When you would NOT rely on DNS alone for failover
 
 DNS-based failover is a reasonable first layer for steering traffic away
-from a failed region or data center, but because it can't react faster
-than the record's TTL and has no per-request health awareness, relying on
+from a failed region or data center, but because clients can't be relied
+on to react even as fast as the record's TTL and has no per-request health awareness, relying on
 it as the *sole* failover mechanism for anything requiring fast,
 reliable failure recovery is a mistake — pair it with connection-level
 health-checked load balancing (chapter 7 of this section) for the actual

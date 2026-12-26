@@ -129,12 +129,15 @@ cycle:
   first loss event), switch to a much more conservative, roughly linear
   increase per round trip — probing for more available bandwidth
   gradually rather than aggressively.
-- **Loss response**: upon detecting a lost segment (via a timeout or
-  duplicate acknowledgments signaling an out-of-order arrival), classic
-  TCP interprets this as a congestion signal and drastically cuts the
-  congestion window (halving it, for many algorithms) — the assumption
-  being that a lost packet most likely indicates a congested router
-  somewhere along the path dropped it, and the sender should back off.
+- **Loss response**: classic TCP interprets a lost segment as a congestion
+  signal — the assumption being that a congested router somewhere along
+  the path dropped it, and the sender should back off. How hard it backs
+  off depends on how the loss was detected. **Three duplicate
+  acknowledgments** (later segments are still arriving) trigger fast
+  retransmit and fast recovery: Reno roughly halves the window and stays
+  in congestion avoidance. A **retransmission timeout** (nothing is
+  getting through) is treated as far more serious: the window drops to
+  one segment and slow start begins again.
 
 <a id="fig-congestion-control-lifecycle"></a>
 **Figure 4.1.2: TCP congestion window lifecycle across slow start, avoidance, and loss cutback**
@@ -142,18 +145,22 @@ cycle:
 ```mermaid
 flowchart LR
     Start["Connection starts:<br/>small cwnd"] --> Slow["Slow start:<br/>exponential growth per RTT"]
-    Slow -->|"threshold reached<br/>or loss detected"| Avoid["Congestion avoidance:<br/>linear growth per RTT"]
-    Avoid -->|"loss detected"| Cut["Cut cwnd sharply<br/>(e.g., halve it)"]
+    Slow -->|"threshold reached"| Avoid["Congestion avoidance:<br/>linear growth per RTT"]
+    Slow -->|"3 duplicate ACKs"| Cut["Fast recovery:<br/>roughly halve cwnd"]
+    Avoid -->|"3 duplicate ACKs"| Cut
     Cut --> Avoid
+    Slow -->|"timeout: cwnd = 1 segment"| Slow
+    Avoid -->|"timeout: cwnd = 1 segment"| Slow
 ```
 
 This is precisely why section 01 chapter 2's observation — that the same
 percentage packet loss hurts high-latency connections disproportionately
-— has a concrete mechanism behind it: every congestion-window cut requires
-roughly an RTT's worth of subsequent round trips to climb back to where
-it was, so a connection with a higher RTT recovers its throughput more
-slowly after every loss event, compounding the direct cost of the
-retransmission delay itself.
+— has a concrete mechanism behind it: after halving a window of W
+segments, linear growth of about one segment per round trip means Reno
+needs about W/2 round trips to get back to where it was. A higher RTT
+makes each of those round trips longer, and sustaining the same
+throughput over a longer RTT needs a larger W, so there are also more of
+them — compounding the direct cost of the retransmission delay itself.
 
 ### Modern congestion control: BBR and moving beyond loss-based signals
 
@@ -261,7 +268,8 @@ arriving, in order, eventually.
   choice specifically when stale or reordered data is worse than missing
   data.
 - TCP's congestion control (slow start, congestion avoidance, and a sharp
-  cutback on detected loss) governs how much data can be in flight,
+  cutback on detected loss: halving on duplicate ACKs, restarting from one
+  segment on a timeout) governs how much data can be in flight,
   directly explaining why the same percentage packet loss disproportionately
   hurts high-RTT connections, extending section 01 chapter 2's latency
   discussion with a concrete mechanism.

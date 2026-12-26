@@ -125,14 +125,15 @@ problem lives one layer below, in TCP itself.
 HTTP/3's core change is using **QUIC** — a transport protocol built on
 top of UDP (chapter 1 of this section) rather than TCP — specifically to
 eliminate transport-layer head-of-line blocking. QUIC implements its own
-reliability and ordering guarantees (retransmission, congestion control,
-directly reusing the same principles from chapter 1, reimplemented at
-the application/user-space level instead of in the OS kernel's TCP stack)
-but applies them **per-stream** rather than to the connection as a whole:
-a lost packet belonging to one QUIC stream only blocks that specific
-stream's delivery, while other streams on the same QUIC connection
-continue delivering data uninterrupted, because QUIC's ordering
-guarantee is scoped per-stream, not per-connection.
+reliability (retransmission, loss detection, congestion control, directly
+reusing the same principles from chapter 1, reimplemented at the
+application/user-space level instead of in the OS kernel's TCP stack) and
+ordering. Congestion control still covers the connection as a whole (per
+network path), but in-order delivery is scoped **per-stream** (and flow
+control applies to each stream as well as to the connection): a lost
+packet only stalls the streams whose data it carried, while other streams
+on the same QUIC connection continue delivering data, although the loss
+still shrinks the congestion window they all share.
 
 <a id="fig-http2-vs-http3-hol-blocking"></a>
 **Figure 4.3.2: a lost TCP segment blocking all HTTP/2 streams versus QUIC isolating loss per stream**
@@ -263,8 +264,9 @@ well-understood choice.
   TCP connection, but transport-layer head-of-line blocking remains,
   because TCP's in-order delivery guarantee applies to the connection as
   a whole, not per HTTP/2 stream.
-- HTTP/3 replaces TCP with QUIC (built on UDP), applying reliability and
-  ordering per-stream rather than per-connection, eliminating transport-
+- HTTP/3 replaces TCP with QUIC (built on UDP), applying ordered delivery
+  per-stream rather than per-connection (while congestion control stays
+  shared across the connection), eliminating transport-
   layer head-of-line blocking and combining transport and TLS 1.3
   handshakes into roughly one round trip.
 - QUIC's connection-ID-based identity (rather than TCP's IP/port 4-tuple)

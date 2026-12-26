@@ -162,10 +162,11 @@ estimation proceed fluidly without getting stuck:
 The estimate's purpose is not the number itself — it's the **architectural
 decision the number implies**. A useful discipline is explicitly stating,
 after each estimation step, what it implies: "at roughly 12,000 average
-read QPS with a 5:1 read/write ratio, a single well-tuned primary with a
-small number of read replicas (section 03 chapter 5) likely suffices
-without needing to shard purely for throughput reasons — sharding would
-only become necessary if [some specific further growth assumption]." This
+read QPS with a 5:1 read/write ratio, caching and read replicas (section
+03 chapter 5) can absorb the reads, but replicas don't help with writes or
+storage, and about 73 TB of new raw data a year is far more than one
+primary should hold — so we need partitioning, or aggressive archival of
+old data." This
 turns a bare number into a decision-relevant conclusion, and it's
 precisely the difference between capacity estimation as genuine
 engineering judgment versus capacity estimation as an empty ritual

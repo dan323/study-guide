@@ -87,8 +87,10 @@ Two complete, independent environments are maintained: **blue** (the
 currently live, serving version) and **green** (the new version,
 deployed in full but not yet receiving production traffic). Once green is
 fully deployed and verified healthy, traffic is switched from blue to
-green — typically via a load balancer or DNS change (section 04 chapters
-5 and 7) — all at once, or very close to it.
+green — typically via a load balancer or router change (section 04
+chapter 7) — all at once, or very close to it. A DNS change (section 04
+chapter 5) is a much weaker switch: cached records and open connections
+keep reaching the old environment, both at cutover and at rollback.
 
 <a id="fig-blue-green-cutover"></a>
 **Figure 5.9.2: blue-green deployment with instant traffic cutover**
@@ -102,7 +104,8 @@ flowchart TD
     LB -.->|"instant cutover"| Green
 ```
 
-The major benefit is an **instant, complete rollback path**: if the new
+The major benefit is an **instant, complete rollback path** (when the
+switch happens at the load balancer or router, not through DNS): if the new
 version misbehaves after cutover, traffic is switched back to blue
 immediately, which is still fully running and warm (not scaled down or
 torn apart) — dramatically faster than a rolling deployment's gradual
