@@ -592,6 +592,16 @@ for claims.
 | Multi-leader assignment across regions | Two leaders can claim one driver before they sync | Not for claims. Fine for profile data with a merge rule |
 | Actor per driver holding claim state | Needs durable actor state and single-activation care | The team already runs an actor framework with those properties |
 
+## Common Interview Questions
+
+- Why are live positions and trip state kept in different stores?
+- How do you find nearby drivers, and what happens at a cell edge?
+- Two matchers pick the same driver at the same moment. What exactly stops the
+  second one?
+- A driver accepts just as the offer expires. Who wins?
+- A driver ignores an offer. How do you make sure the next one goes elsewhere?
+- A driver finishes a trip in another region. When can they be matched again?
+
 ## Staff-level Follow-ups
 
 - **Pooled rides.** A driver holds several trips. Replace the one-active-trip
@@ -611,16 +621,6 @@ for claims.
   pickup time, idempotently.
 - **Surge pricing.** Aggregate demand and supply per cell from the event and
   location logs. It is a stream job, off the matching path.
-
-## Common Interview Questions
-
-- Why are live positions and trip state kept in different stores?
-- How do you find nearby drivers, and what happens at a cell edge?
-- Two matchers pick the same driver at the same moment. What exactly stops the
-  second one?
-- A driver accepts just as the offer expires. Who wins?
-- A driver ignores an offer. How do you make sure the next one goes elsewhere?
-- A driver finishes a trip in another region. When can they be matched again?
 
 ## Common Mistakes
 
