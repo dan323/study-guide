@@ -22,7 +22,7 @@ Spend 45 minutes alone before reading on. Produce:
 | 1:1 only, or groups? How large? | Small groups can copy a pointer to every member on write. Very large groups cannot | Groups up to 1,000 members |
 | Multiple devices per account? | Delivery state becomes per device, and the sender's own devices are recipients too | Yes, up to 5, average 1.5 |
 | Does the server keep history? | Delete-after-delivery needs little storage but a new device starts empty | 30 days on the server |
-| End-to-end encryption? | The server cannot read content, and encryption is per device or per group key | Not in the base design (see Follow-ups) |
+| End-to-end encryption? | The server cannot read content, and encryption is per device or per group key | Not in the base design (see Staff-level Follow-ups) |
 | What order must messages appear in? | A global order is expensive and rarely needed | One order per conversation, none across conversations |
 | Which receipts? | Per-message, per-member receipts can outnumber messages | Sent, delivered, read |
 | Latency target? | Decides persistent connections against polling | Under 500 ms p99 when both sides are online, same region |
@@ -103,6 +103,7 @@ GET /v1/sync?after_inbox_seq=90000&limit=500
 GET /v1/conversations
 GET /v1/conversations/{id}/messages?after_seq=4100&limit=100
 GET /v1/conversations/{id}/messages?before_seq=4100&limit=100
+GET /v1/conversations/{id}/receipts?seq=4182
 ```
 
 A sync response carries the next inbox entries and, for large groups
@@ -117,6 +118,16 @@ returns only messages the caller may see. With neither `after_seq` nor
 ```json
 {"entries": [], "inbox_head": 90320, "large_groups": [{"conversation_id": "c_12", "head_seq": 5520}]}
 ```
+
+A sync with no `after_inbox_seq` (a new device), or one whose next entries
+have already expired, is instead answered "cursor expired". That response
+also carries `inbox_head`.
+
+The receipts endpoint serves the per-member detail of one message. Only that
+message's sender may call it, while still a member. For each other user who
+was a member at that `seq`, it says whether their cursors cover it as
+delivered and as read, leaving out read state for users who disabled read
+receipts.
 
 The message store, sharded by `conversation_id`, so all three tables for
 one conversation live on one shard:
@@ -406,8 +417,8 @@ their read position to their own devices.
 **Cost:** receipts lag by the batching window. In groups, showing every
 member's cursor to every member is quadratic: one message read by 1,000
 members, broadcast to 1,000, is 1M events. Show per-member detail only to
-the message's sender, on demand, and turn live group receipts off above 100
-members.
+the message's sender, on demand (the receipts endpoint), and turn live group
+receipts off above 100 members.
 
 Each update is two inbox entries (assuming it concerns one sender), so
 receipts add 21.6B/day to the 23.6B, for 45.2B/day: about 520k/s average,
@@ -457,15 +468,18 @@ sequenceDiagram
   rows, so a hole always means "fetch it", within the member's
   `joined_seq` to `left_seq` range (both ends included) and the retention
   window.
-- **Beyond 7 days**, the server answers "cursor expired". The device reads
-  the current inbox head first, then reloads the conversation list from the
-  membership index, with its receipt cursors, and recent history, then syncs
-  from that head. Overlap is harmless: cursors only move forward.
+- **Beyond 7 days**, the server answers "cursor expired". The device takes
+  `inbox_head` from that response first, then reloads the conversation list
+  from the membership index, with its receipt cursors, and recent history,
+  then syncs from that head. It saves the head as its cursor only after the
+  reload is saved, so a crash part-way starts the rebuild again. Overlap is
+  harmless: cursors only move forward.
 
 A **new device** does the same as an expired one. The returned cursors
 restore its unread counts and the ticks in 1:1 chats. Older group messages
-show no delivered or read state until a later receipt covers them, because
-the rebuild does not load other members' cursors there. Each device has its own
+show no delivered or read state until a later receipt covers them or the
+sender asks for the detail, because the rebuild does not load other members'
+cursors there. Each device has its own
 cursor, so a tablet that was off for a week does not hold back the phone.
 A read on one device travels as a read-state entry to the others, which
 then clear their badges. Clearing an already shown notification is best
@@ -514,7 +528,12 @@ message records the value in `fanout_large`, so a lagging worker decides correct
 leave is committed as a system message that takes a `seq`, and sets
 `joined_seq` or `left_seq` to it in the same transaction. A repeated add hits
 `members_one_open`, the transaction rolls back without consuming a `seq`, and
-the server answers "already a member". The message names
+the server answers "already a member". A removal or leave that finds no open
+membership updates zero rows. The server then rolls back too, and answers
+"not a member". These checks only stop a change that would do nothing: a
+retry that arrives after the opposite change (remove, add again, then the
+retried remove) still applies. Preventing that needs a request ID, as sends
+have. The message names
 the member, their `joined_seq` and any change of mode. A member sees messages
 with `joined_seq <= seq` and, after leaving, `seq <= left_seq`. The upper
 bound is inclusive so that a removed user's devices receive the removal
@@ -555,7 +574,19 @@ single order.
 | Global sequence number | A serial bottleneck for an order nobody sees | A single shared feed at low write rate |
 | Wide-column store for messages | Scales writes well (section 03 chapter 10), but atomic `seq` assignment with deduplication needs conditional writes or a separate sequencer | A sequencer already exists and history volume dominates |
 
-## Follow-ups
+## Common Interview Questions
+
+- Why one `seq` per conversation, and what does it not tell the user?
+- The reply to a send is lost. How do you avoid a duplicate, and what if the
+  sender was removed from the group before retrying?
+- A phone was off for three days, or a tablet is brand new. How does each
+  find every conversation and catch up?
+- What do "sent", "delivered" and "read" mean for a user with three devices?
+- Why not fan out on write for every group, or on read for every
+  conversation?
+- What do push notifications guarantee, and what still has to sync?
+
+## Staff-level Follow-ups
 
 - **End-to-end encryption.** The server routes ciphertext. Devices hold
   keys, a new device cannot read old history without a transfer from an
@@ -572,18 +603,6 @@ single order.
 - **Delete for everyone.** Commit a delete as a new message that tombstones
   the target. A device that is offline applies it later, and nothing can
   guarantee that a copy already read or saved disappears.
-
-## Common Interview Questions
-
-- Why one `seq` per conversation, and what does it not tell the user?
-- The reply to a send is lost. How do you avoid a duplicate, and what if the
-  sender was removed from the group before retrying?
-- A phone was off for three days, or a tablet is brand new. How does each
-  find every conversation and catch up?
-- What do "sent", "delivered" and "read" mean for a user with three devices?
-- Why not fan out on write for every group, or on read for every
-  conversation?
-- What do push notifications guarantee, and what still has to sync?
 
 ## Common Mistakes
 
