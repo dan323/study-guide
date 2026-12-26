@@ -135,7 +135,9 @@ A PV's **reclaim policy** decides what happens when its claim is deleted.
 the underlying disk. `Retain` keeps it for manual recovery. Use `Retain`
 for anything you cannot regenerate. Volumes can be expanded if the class
 allows it, but not shrunk. `VolumeSnapshot` objects give point-in-time
-copies, which are crash-consistent unless the application is quiesced —
+copies, but how consistent they are depends on the storage driver and
+backend: some give a crash-consistent image, others copy files while they
+change. Check the guarantee, quiesce the application if it is needed —
 and a snapshot is not a backup until a restore has been tested.
 
 <a id="fig-reclaim-policy"></a>

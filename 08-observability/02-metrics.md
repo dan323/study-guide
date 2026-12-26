@@ -34,16 +34,17 @@ between two samples is invisible.
 ### Series and cardinality
 
 A metric with **labels** is not one series but one per combination of
-label values. `http_requests_total` labelled by 10 routes, 5 status
-codes, and 20 Pods is already 1,000 series. Adding a `user_id` label with
-a million values multiplies that into a system that runs out of memory.
+label values that actually occurs; the product of the label cardinalities is
+the upper bound. `http_requests_total` labelled by 10 routes, 5 status
+codes, and 20 Pods can already be 1,000 series. Adding a `user_id` label with
+a million values can multiply that into a system that runs out of memory.
 
 <a id="fig-cardinality-explosion"></a>
-**Figure 8.2.1: series count is the product of label cardinalities, so one unbounded label dominates everything**
+**Figure 8.2.1: the product of label cardinalities bounds the series count, so one unbounded label dominates everything**
 
 ```mermaid
 flowchart LR
-    R["10 routes"] --> S["x 5 statuses = 50"] --> P["x 20 Pods = 1,000"] --> U["x 1,000,000 users =<br/>1,000,000,000 series"]
+    R["10 routes"] --> S["x 5 statuses = 50"] --> P["x 20 Pods = 1,000"] --> U["x 1,000,000 users =<br/>up to 1,000,000,000 series"]
 ```
 
 Labels must come from small, bounded sets. Use the route template
@@ -62,7 +63,9 @@ call. Correlated slowness can change the figure (section 01 chapter 2).
 
 **Percentiles cannot be averaged.** The mean of ten Pods' p99 values is
 not the fleet's p99. Histograms solve this: bucket counts add across
-instances, and the quantile is estimated from the total.
+instances, and the quantile is estimated from the total. With classic
+histograms this needs the same bucket boundaries on every instance, including
+during a rollout that changes them.
 
 <a id="fig-histogram-aggregation"></a>
 **Figure 8.2.2: aggregate the histogram buckets first, then compute the quantile**

@@ -70,7 +70,8 @@ audited. Separating who can read the data from who can use the key is what
 makes encryption at rest mean something. Rotating the master key need not
 re-encrypt all data. Deleting a key destroys access to everything under it
 (**crypto-shredding**), which is useful for erasure and dangerous by
-accident.
+accident. It is complete only once every cached plaintext data key and other
+copy of the key has been discarded or has expired.
 
 ## Tradeoffs
 

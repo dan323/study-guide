@@ -108,7 +108,9 @@ replicate. The usual progression is:
 When both replicas of a pair write to such a store, it must be told they are
 duplicates, or sums double-count. Give them a shared cluster label and a
 distinct replica label and configure the store's deduplication (in Mimir,
-the HA tracker; in Thanos, the querier's replica label).
+the HA tracker; in Thanos, the querier's replica label). That does not
+deduplicate alerts: if both replicas alert, drop the replica label with
+`alert_relabel_configs` so that Alertmanager sees identical alerts.
 
 <a id="fig-prometheus-scaling"></a>
 **Figure 8.4.2: independent Prometheus servers per cluster feed one global, long-term store**

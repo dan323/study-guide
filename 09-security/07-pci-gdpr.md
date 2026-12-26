@@ -58,6 +58,8 @@ address or internal user ID can qualify. Engineering consequences:
 | Breach notification | Detect and assess quickly (see below) |
 
 Erasure has lawful exceptions, such as records that must be kept for tax.
+The requester must be told what was done, normally within one month; if the
+period is extended, they must be told that, and why, within the month.
 
 A breach must be reported to the supervisory authority within 72 hours of
 becoming aware of it, unless it is unlikely to put people at risk. If the
@@ -131,5 +133,5 @@ apply the strictest controls to data that is not personal or regulated.
 ## Key Takeaways
 
 - Collect less and concentrate what you collect.
-- Tokenize to stay out of card scope.
+- Tokenize to reduce card scope; it does not remove it.
 - Erasure and retention are features to design early.

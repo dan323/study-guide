@@ -37,8 +37,10 @@ flowchart TD
 ```
 
 Credential stuffing tries leaked pairs, one or two per account; the signal
-is a rise in the global failure ratio. Count **failures** and expensive or
-costly actions (messages sent, cards authorized), not only requests.
+is a rise in the global failure ratio. A stolen password that works causes no
+failure, so also score successful logins (new device, location or network).
+Count **failures**, such risky successes and expensive or costly actions
+(messages sent, cards authorized), not only requests.
 
 ### Graduated response
 

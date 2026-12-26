@@ -52,7 +52,8 @@ are obsolete.
 An access token says what the bearer may do at an API. It is not proof of
 who is using your app; a token issued to another app could be replayed.
 OIDC adds an **ID token** addressed to the client, with a `nonce` tying it
-to the login request. The client consumes the ID token; APIs consume
+to the login request: the client must reject a token whose `nonce` is missing
+or differs from the one it sent. The client consumes the ID token; APIs consume
 access tokens.
 
 ### JWT
@@ -85,7 +86,8 @@ A self-contained token stays valid until it expires. The usual design is a
 short-lived access token and a long-lived **refresh token** that is stored
 carefully, rotated on each use, and revoked as a family if an old one
 reappears. Where revocation must be immediate, use opaque tokens with
-introspection, or a denylist.
+introspection, or a denylist; a resource server that caches the answer keeps
+accepting a revoked token until the cache expires or is invalidated.
 
 <a id="fig-refresh-rotation"></a>
 **Figure 9.2.2: refresh token rotation can expose theft when a used token reappears**

@@ -46,7 +46,10 @@ issue short-lived certificates after verifying what the workload is.
 Short lifetimes matter because revocation lists are unreliable in
 practice: a certificate valid for hours barely needs revoking. The price
 is that the issuer becomes critical infrastructure — if it is down longer
-than the remaining lifetime, traffic stops.
+than the remaining lifetime, traffic stops. Expiry is checked at the
+handshake, so an open connection can outlive its certificate: cutting off a
+compromised workload also needs a maximum connection age or a way to close
+connections.
 
 <a id="fig-cert-rotation"></a>
 **Figure 9.3.2: automated rotation renews well before expiry**
