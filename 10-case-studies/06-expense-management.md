@@ -477,10 +477,15 @@ arrive after confirmation. One transaction moves the item from `INCLUDED` or
 report is then free for a new batch.
 
 The partner can also refuse a whole batch, at once or in a later status
-report: a bad file format, invalid account data, insufficient funds. One
-transaction then moves the batch to `REJECTED`, its items to `CANCELLED` and
-its reports from `BATCHED` back to `APPROVED`, with the audit and outbox
-rows. After the cause is fixed, they go into a new batch with a new ID.
+report: a bad file format, invalid account data, insufficient funds. A
+refusal can be delivered twice, so one transaction moves the batch to
+`REJECTED` only if it is still `SENDING`, `ACCEPTED` or `NEEDS_REVIEW`. It
+then moves the batch's `INCLUDED` items to `CANCELLED` and, only for the items
+it changed, their reports from `BATCHED` back to `APPROVED`, with the audit
+and outbox rows. A repeat changes nothing, so it cannot release a report that
+a newer batch holds. The send job records `ACCEPTED` or `NEEDS_REVIEW` only
+while the batch is `SENDING`, so a late reply cannot reopen a `REJECTED`
+batch. After the cause is fixed, the reports go into a new batch with a new ID.
 
 A person resolves `NEEDS_REVIEW` with the partner. If the partner has the
 batch, it becomes `ACCEPTED`. It is rejected and its reports released, as
@@ -567,7 +572,7 @@ receipts with per-tenant data keys wrapped by a key management service
 | Paying employees directly | Licensing, fraud, reconciliation | Payouts are the product |
 | Model auto-approval | Hard to justify or contest | Low values, opt-in, sampled human audit |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **Corporate card feed.** Match transactions to receipts, with uniqueness
   on both sides so one receipt cannot satisfy two transactions.
