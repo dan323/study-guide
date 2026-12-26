@@ -570,6 +570,23 @@ archived key: old code would obey the new flag.
 | Sending rules to browsers | Leaks unreleased feature names and targeted IDs, and users can edit them | Public, non-sensitive rules in an offline-first app |
 | Stored per-user assignments | A lookup and a huge table | Assignments must survive rule changes, as in some long experiments |
 
+## Common Interview Questions
+
+- **Why evaluate in the application's process?** A remote call adds latency
+  and makes every request depend on the flag service. The price is staleness
+  and one evaluator per SDK language.
+- **How does a user at 5% stay included at 25%?** Hash the flag's salt with
+  the unit ID into a bucket and grow the range from the bottom.
+- **What does an instance use if the platform is down while it starts?** After
+  a bounded wait: the disk copy, then the bootstrap file, then the code
+  default.
+- **Two people edit a flag while a third kills it. What happens?** Every write
+  increments the revision, so edits built on an older one get 412.
+- **Why push notices and also poll?** The stream gives low delay, and polling
+  finds what a silently dead stream or a lost notice missed.
+- **Why can browsers not use the server SDK?** They would receive the rules
+  and targeted IDs, so they send a context and get back only values.
+
 ## Staff-level Follow-ups
 
 - **"A kill switch must act within 1 second."** Keep streaming, remove the
@@ -587,23 +604,6 @@ archived key: old code would obey the new flag.
   the intended split. This is a data pipeline project.
 - **"Sell it to other companies."** Tenant isolation, per-tenant rate limits
   and SDK keys, and client keys treated as public.
-
-## Common Interview Questions
-
-- **Why evaluate in the application's process?** A remote call adds latency
-  and makes every request depend on the flag service. The price is staleness
-  and one evaluator per SDK language.
-- **How does a user at 5% stay included at 25%?** Hash the flag's salt with
-  the unit ID into a bucket and grow the range from the bottom.
-- **What does an instance use if the platform is down while it starts?** After
-  a bounded wait: the disk copy, then the bootstrap file, then the code
-  default.
-- **Two people edit a flag while a third kills it. What happens?** Every write
-  increments the revision, so edits built on an older one get 412.
-- **Why push notices and also poll?** The stream gives low delay, and polling
-  finds what a silently dead stream or a lost notice missed.
-- **Why can browsers not use the server SDK?** They would receive the rules
-  and targeted IDs, so they send a context and get back only values.
 
 ## Common Mistakes
 
