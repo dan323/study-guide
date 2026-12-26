@@ -463,6 +463,13 @@ Commands about a trip (accept, decline, arrived, start, end, cancel) go to the
 region where the trip is homed, wherever the phone is. Offers and trip responses
 name that region, and gateways forward to it.
 
+The rider still has to see a driver who has crossed the border. While on a
+trip, the app names the trip's home region on every location ping, and a gateway
+in any other region also forwards the ping there. The trip response reads the
+latest position the home region has for that driver, received directly or
+forwarded. A forwarded ping does not enter its geo index. If the link between
+the regions fails, the position shown goes stale until it recovers.
+
 The hard case is a driver who ends a trip in another region. The trip stays
 homed where it began. The authority to claim the driver must be in at most one
 region at a time, so the move is a recorded handoff with a per-driver epoch
@@ -585,7 +592,7 @@ for claims.
 | Multi-leader assignment across regions | Two leaders can claim one driver before they sync | Not for claims. Fine for profile data with a merge rule |
 | Actor per driver holding claim state | Needs durable actor state and single-activation care | The team already runs an actor framework with those properties |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **Pooled rides.** A driver holds several trips. Replace the one-active-trip
   index with a capacity counter updated conditionally
