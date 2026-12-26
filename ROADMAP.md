@@ -222,3 +222,38 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 - ✅ `07-organizational-design-technical-vision.md` — Organizational Design and Technical Vision
 
 **Section 11 — Staff Interview is complete.**
+
+## Planned
+
+The book covers what it set out to cover. More can always be added, so an
+addition has to pass all three tests:
+
+1. A Staff interview is likely to ask about it.
+2. No existing chapter explains it well enough to answer.
+3. It teaches a way of reasoning, not one more product.
+
+Extend an existing chapter before creating a new one.
+
+In priority order:
+
+- ⬜ **Model answers** — every chapter's interview questions and
+  Staff-level follow-ups, collapsed so the reader can try first. Pilot on
+  `03-databases/07-redis-deep-dive.md`.
+- ⬜ **Disaster recovery and multi-region design** — new chapter in
+  `05-system-design/`: RPO and RTO, active-passive vs active-active,
+  failover and failback, the cost of each step.
+- ⬜ **Behavioral round** — new chapter in `11-staff-interview/`: choosing
+  stories, showing scope and influence, answering about failures.
+- ⬜ **Overload** — extend
+  `05-system-design/07-circuit-breakers-bulkheads-retries.md` with
+  backpressure and load shedding.
+- ⬜ **Stream processing** — new chapter in `02-messaging/`: windows, event
+  time, watermarks, state and checkpoints.
+- ⬜ **ID generation** — extend
+  `01-distributed-systems/08-partitioning-sharding.md`: UUIDs, time-ordered
+  IDs, and their effect on indexes and hot partitions.
+- ⬜ **Job scheduler** — new case study: leases, fencing, retries and
+  delayed work at scale.
+
+Not planned: more database or cloud-provider deep dives, and more case
+studies that only recombine patterns the existing ones already cover.

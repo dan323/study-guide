@@ -21,7 +21,6 @@ STAGE_DIR=".site-src"
 CONTENT_PATHS=(
   README.md
   GLOSSARY.md
-  ROADMAP.md
   01-distributed-systems
   02-messaging
   03-databases

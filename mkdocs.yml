@@ -12,46 +12,47 @@ site_dir: site
 
 nav:
   - Home: README.md
-  - Distributed Systems:
-      - 01-distributed-systems/01-processes-threads-synchronization.md
-      - 01-distributed-systems/02-networking-latency-bandwidth.md
-      - 01-distributed-systems/03-failure-models.md
-      - 01-distributed-systems/04-cap-pacelc.md
-      - 01-distributed-systems/05-consistency-models.md
-      - 01-distributed-systems/06-consensus-raft-paxos.md
-      - 01-distributed-systems/07-replication.md
-      - 01-distributed-systems/08-partitioning-sharding.md
-      - 01-distributed-systems/09-logical-clocks-vector-clocks.md
-      - 01-distributed-systems/10-failure-detection-availability.md
-      - 01-distributed-systems/11-java-concurrency-in-practice.md
-  - Messaging:
-      - 02-messaging/01-queues-pubsub-brokers.md
-      - 02-messaging/02-kafka-internals.md
-      - 02-messaging/03-delivery-semantics-ordering.md
-      - 02-messaging/04-dead-letter-retry-poison.md
-      - 02-messaging/05-outbox-inbox-saga.md
-      - 02-messaging/06-cqrs-event-sourcing.md
-  - Databases:
-      - 03-databases/01-acid-base.md
-      - 03-databases/02-mvcc-isolation-levels.md
-      - 03-databases/03-locking-optimistic-pessimistic.md
-      - 03-databases/04-indexing-btree-lsm.md
-      - 03-databases/05-replication-partitioning-db.md
-      - 03-databases/06-postgresql-deep-dive.md
-      - 03-databases/07-redis-deep-dive.md
-      - 03-databases/08-elasticsearch-deep-dive.md
-      - 03-databases/09-mongodb-deep-dive.md
-      - 03-databases/10-cassandra-deep-dive.md
-      - 03-databases/11-clickhouse-deep-dive.md
-  - Networking:
-      - 04-networking/01-tcp-udp-congestion-control.md
-      - 04-networking/02-tls-mtls.md
-      - 04-networking/03-http-versions.md
-      - 04-networking/04-grpc-vs-rest.md
-      - 04-networking/05-dns.md
-      - 04-networking/06-cdn.md
-      - 04-networking/07-load-balancers-reverse-proxies.md
-      - 04-networking/08-connection-pooling-keepalive.md
+  - Foundations:
+      - Distributed Systems:
+          - 01-distributed-systems/01-processes-threads-synchronization.md
+          - 01-distributed-systems/02-networking-latency-bandwidth.md
+          - 01-distributed-systems/03-failure-models.md
+          - 01-distributed-systems/04-cap-pacelc.md
+          - 01-distributed-systems/05-consistency-models.md
+          - 01-distributed-systems/06-consensus-raft-paxos.md
+          - 01-distributed-systems/07-replication.md
+          - 01-distributed-systems/08-partitioning-sharding.md
+          - 01-distributed-systems/09-logical-clocks-vector-clocks.md
+          - 01-distributed-systems/10-failure-detection-availability.md
+          - 01-distributed-systems/11-java-concurrency-in-practice.md
+      - Messaging:
+          - 02-messaging/01-queues-pubsub-brokers.md
+          - 02-messaging/02-kafka-internals.md
+          - 02-messaging/03-delivery-semantics-ordering.md
+          - 02-messaging/04-dead-letter-retry-poison.md
+          - 02-messaging/05-outbox-inbox-saga.md
+          - 02-messaging/06-cqrs-event-sourcing.md
+      - Databases:
+          - 03-databases/01-acid-base.md
+          - 03-databases/02-mvcc-isolation-levels.md
+          - 03-databases/03-locking-optimistic-pessimistic.md
+          - 03-databases/04-indexing-btree-lsm.md
+          - 03-databases/05-replication-partitioning-db.md
+          - 03-databases/06-postgresql-deep-dive.md
+          - 03-databases/07-redis-deep-dive.md
+          - 03-databases/08-elasticsearch-deep-dive.md
+          - 03-databases/09-mongodb-deep-dive.md
+          - 03-databases/10-cassandra-deep-dive.md
+          - 03-databases/11-clickhouse-deep-dive.md
+      - Networking:
+          - 04-networking/01-tcp-udp-congestion-control.md
+          - 04-networking/02-tls-mtls.md
+          - 04-networking/03-http-versions.md
+          - 04-networking/04-grpc-vs-rest.md
+          - 04-networking/05-dns.md
+          - 04-networking/06-cdn.md
+          - 04-networking/07-load-balancers-reverse-proxies.md
+          - 04-networking/08-connection-pooling-keepalive.md
   - System Design:
       - 05-system-design/01-interview-methodology.md
       - 05-system-design/02-capacity-estimation.md
@@ -63,39 +64,40 @@ nav:
       - 05-system-design/08-feature-flags.md
       - 05-system-design/09-deployment-strategies.md
       - 05-system-design/10-autoscaling-cost-optimization.md
-  - Cloud:
-      - 06-cloud/01-iam.md
-      - 06-cloud/02-ec2-s3-rds-aurora.md
-      - 06-cloud/03-lambda.md
-      - 06-cloud/04-sqs-sns-kinesis.md
-      - 06-cloud/05-cloudfront.md
-      - 06-cloud/06-ecs-vs-eks.md
-      - 06-cloud/07-gcp.md
-      - 06-cloud/08-azure.md
-  - Kubernetes:
-      - 07-kubernetes/01-pods-deployments-services.md
-      - 07-kubernetes/02-ingress.md
-      - 07-kubernetes/03-statefulsets-daemonsets.md
-      - 07-kubernetes/04-jobs-cronjobs.md
-      - 07-kubernetes/05-volumes.md
-      - 07-kubernetes/06-autoscaling.md
-      - 07-kubernetes/07-networking.md
-  - Observability:
-      - 08-observability/01-logging.md
-      - 08-observability/02-metrics.md
-      - 08-observability/03-tracing.md
-      - 08-observability/04-prometheus-grafana.md
-      - 08-observability/05-opentelemetry-jaeger.md
-      - 08-observability/06-slis-slos-slas.md
-      - 08-observability/07-alerting.md
-  - Security:
-      - 09-security/01-authentication-authorization.md
-      - 09-security/02-oauth-oidc-jwt.md
-      - 09-security/03-mtls-zero-trust.md
-      - 09-security/04-secrets-management.md
-      - 09-security/05-encryption.md
-      - 09-security/06-abuse-rate-limiting.md
-      - 09-security/07-pci-gdpr.md
+  - Infrastructure:
+      - Cloud:
+          - 06-cloud/01-iam.md
+          - 06-cloud/02-ec2-s3-rds-aurora.md
+          - 06-cloud/03-lambda.md
+          - 06-cloud/04-sqs-sns-kinesis.md
+          - 06-cloud/05-cloudfront.md
+          - 06-cloud/06-ecs-vs-eks.md
+          - 06-cloud/07-gcp.md
+          - 06-cloud/08-azure.md
+      - Kubernetes:
+          - 07-kubernetes/01-pods-deployments-services.md
+          - 07-kubernetes/02-ingress.md
+          - 07-kubernetes/03-statefulsets-daemonsets.md
+          - 07-kubernetes/04-jobs-cronjobs.md
+          - 07-kubernetes/05-volumes.md
+          - 07-kubernetes/06-autoscaling.md
+          - 07-kubernetes/07-networking.md
+      - Observability:
+          - 08-observability/01-logging.md
+          - 08-observability/02-metrics.md
+          - 08-observability/03-tracing.md
+          - 08-observability/04-prometheus-grafana.md
+          - 08-observability/05-opentelemetry-jaeger.md
+          - 08-observability/06-slis-slos-slas.md
+          - 08-observability/07-alerting.md
+      - Security:
+          - 09-security/01-authentication-authorization.md
+          - 09-security/02-oauth-oidc-jwt.md
+          - 09-security/03-mtls-zero-trust.md
+          - 09-security/04-secrets-management.md
+          - 09-security/05-encryption.md
+          - 09-security/06-abuse-rate-limiting.md
+          - 09-security/07-pci-gdpr.md
   - Case Studies:
       - 10-case-studies/01-social-feed.md
       - 10-case-studies/02-mobile-messaging.md
@@ -116,9 +118,9 @@ nav:
       - 11-staff-interview/05-migrations-legacy-systems.md
       - 11-staff-interview/06-incident-response-postmortems.md
       - 11-staff-interview/07-organizational-design-technical-vision.md
-  - Glossary: GLOSSARY.md
-  - Roadmap: ROADMAP.md
-  - Figure Index: 12-figure-index/README.md
+  - Reference:
+      - Glossary: GLOSSARY.md
+      - Figure Index: 12-figure-index/README.md
 
 theme:
   name: material
