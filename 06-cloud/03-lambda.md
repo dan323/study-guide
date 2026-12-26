@@ -41,10 +41,10 @@ which is exactly Lambda's concurrency model.
 A Lambda function is handler code plus configuration (allocated memory,
 which proportionally determines CPU and network bandwidth; a timeout up
 to 30 minutes on default compute; Lambda Managed Instances allow up to
-90 minutes for asynchronous and event source mapping invocations, and
-durable functions can span up to a year across many invocations). How it
-gets invoked, and what happens if it fails,
-depends entirely on which of three invocation models the triggering
+90 minutes for asynchronous and event source mapping invocations (except
+Amazon MQ and DocumentDB sources), and durable functions can span up to a
+year across many invocations). How it gets invoked, and what happens if it
+fails, depends entirely on which of three invocation models the triggering
 event source uses:
 
 <a id="fig-lambda-invocation-models"></a>
@@ -86,8 +86,10 @@ against the source — the function never gets invoked "at" a rate the
 source dictates directly, it's mediated entirely by Lambda's own poller
 concurrency. With these sources, one failed record fails the whole batch
 by default, so records that already succeeded are processed again; enable
-`ReportBatchItemFailures` and return the failed item IDs to retry only
-those.
+`ReportBatchItemFailures` and return the failed item IDs to narrow the
+retry. SQS then redelivers only those messages, but Kinesis and DynamoDB
+streams resume from the lowest failed record and reprocess the later ones
+too, so handlers must tolerate duplicates.
 
 ### The execution environment lifecycle, and where cold starts actually come from
 
@@ -167,9 +169,9 @@ poll-based source sees no error from the caller's side, but it is not
 harmless. With SQS, a throttled batch returns to the queue with a higher
 receive count, so healthy messages can end up in the dead-letter queue:
 set `maxReceiveCount` to at least 5, make the visibility timeout about
-six times the function timeout, and limit the event source mapping with
-its maximum concurrency setting. With Kinesis, records that stay blocked
-past the stream's retention are lost.
+six times the function timeout plus any batching window, and limit the event
+source mapping with its maximum concurrency setting. With Kinesis, records
+that stay blocked past the stream's retention are lost.
 
 ### Execution role and shared code via layers
 

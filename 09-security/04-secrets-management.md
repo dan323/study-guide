@@ -40,12 +40,14 @@ sequenceDiagram
     S->>D: create temporary user
     S-->>A: credentials with expiry
     A->>D: connect
-    Note over S,D: user removed at expiry
+    Note over S,D: manager removes user at expiry
 ```
 
-**Dynamic secrets** like these are unique per instance and expire on their
-own. The manager is then on the critical path: cache within the lease, and
-plan for its outage.
+**Dynamic secrets** like these are unique per instance and leased: the
+manager revokes them when the lease ends. If it cannot reach the database,
+the credential stays valid, so alert on failed revocations or also set an
+expiry in the database. The manager is then on the critical path: cache
+within the lease, and plan for its outage.
 
 Delivery matters. Environment variables leak into crash dumps and child
 processes; mounted files or in-memory fetches are easier to control and to
@@ -64,7 +66,8 @@ flowchart LR
     A["Create new credential"] --> B["Both valid"] --> C["Roll consumers"] --> D["Confirm old unused"] --> E["Revoke old"]
 ```
 
-For signing keys, publish the new public key before signing with it.
+For signing keys, publish the new public key before signing with it, and
+keep the old one until every token it signed has expired.
 
 ### When one leaks
 

@@ -174,9 +174,9 @@ be sparse until more of `01-distributed-systems/` exists.
   fully independent. See `02-messaging/02-kafka-internals.md`.
 - **In-sync replica set (ISR)** — the set of a Kafka partition's
   replicas currently caught up enough to be eligible to become leader
-  without data loss; `acks=all` waits for the current ISR, so pair it
-  with `min.insync.replicas` to stop it shrinking to the leader alone.
-  See `02-messaging/02-kafka-internals.md`.
+  without data loss; `acks=all` waits for the current ISR, so pair it with
+  `min.insync.replicas=2`, which fails those writes when the ISR has shrunk
+  to the leader alone. See `02-messaging/02-kafka-internals.md`.
 - **At-most-once / at-least-once / exactly-once** — delivery semantics;
   no mechanism can guarantee true exactly-once across an unreliable
   network — real "exactly-once" systems provide at-least-once delivery

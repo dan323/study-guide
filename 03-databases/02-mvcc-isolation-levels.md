@@ -133,9 +133,10 @@ assume weaker levels also provide, which they do not.
 One important caveat on the name: Oracle's `SERIALIZABLE` is actually
 snapshot isolation, and it still allows write skew. There you have to
 protect the invariant explicitly, for example by locking the rows it
-depends on with `SELECT ... FOR UPDATE`, by locking a common parent row
-when the conflicting rows don't exist yet, or by expressing it as a
-database constraint.
+depends on with `SELECT ... FOR UPDATE`, by updating a common parent row
+when the conflicting rows don't exist yet (locking it without changing it
+leaves the other transaction's snapshot stale and raises no error), or by
+expressing it as a database constraint.
 
 ### MVCC: how strong isolation avoids blocking readers
 

@@ -93,9 +93,10 @@ architectural answers:
 A retry topic has a price: it gives up ordering for that key. Later messages
 with the same key are processed while the failed one waits, so an "order
 shipped" can be applied before a retried "order paid" (dead-lettering has the
-same effect). If order matters, also divert later messages for that key to
-the retry path until the failed one is resolved, or pause the partition and
-accept the blocking.
+same effect). If order matters, hold later messages for that key until the
+failed one is resolved (sending them down the same retry path is not enough,
+because a later one can succeed while the earlier one moves to the next
+tier), or pause the partition and accept the blocking.
 
 <a id="fig-retry-topic-chain-to-dlq"></a>
 **Figure 2.4.2: escalating retry topics with increasing delay, ending in the dead letter queue**

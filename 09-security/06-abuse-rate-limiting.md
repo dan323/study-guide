@@ -54,8 +54,9 @@ flowchart LR
 
 Hard account lockout lets an attacker lock out your users; prefer delays
 and step-up verification. Avoid responses that reveal whether an account
-exists. Breached-password checks and passkeys remove the underlying value
-of stuffing.
+exists. Breached-password checks reduce the value of stuffing by rejecting
+known leaked passwords, and passkeys remove it for accounts with no password
+fallback.
 
 ### Layers
 

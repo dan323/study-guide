@@ -213,10 +213,10 @@ actually using.
   meaningfully larger operational surface even with a managed control
   plane.
 - Fargate (available under both ECS and EKS) removes the instance layer
-  and bills the vCPU and memory each task or Pod requests while it runs;
-  EC2-backed capacity
-  (self-managed or managed node groups) is provisioned and billed
-  regardless of utilization.
+  and bills the vCPU and memory of each task or Pod while it runs (on EKS,
+  the Pod's requests plus some overhead, rounded up to a supported size);
+  EC2-backed capacity (self-managed or managed node groups) is provisioned
+  and billed regardless of utilization.
 - An ECS task and a Kubernetes Pod fill the same structural role — one
   or more co-scheduled containers — but Kubernetes wraps that concept in
   a much larger standardized object model, covered fully in section 07.

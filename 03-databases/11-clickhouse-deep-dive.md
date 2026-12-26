@@ -163,9 +163,11 @@ provide.
 A CDC stream is not append-only: it carries updates and deletes. Inserting
 those events naively leaves several versions of each row and produces wrong
 aggregates, so the pipeline typically uses a `ReplacingMergeTree` (or
-collapsing) table and deduplicates at query time, since merges happen in
-the background at no guaranteed moment. It should also insert in batches:
-row-by-row inserts create too many small parts.
+collapsing) table and deduplicates at query time, since merges happen in the
+background at no guaranteed moment. A delete must arrive as a new version
+carrying a deletion marker, which queries exclude after deduplicating. It
+should also insert in batches: row-by-row inserts create too many small
+parts.
 
 <a id="fig-oltp-clickhouse-cdc-pipeline"></a>
 **Figure 3.11.2: an OLTP database feeding ClickHouse via a CDC/event pipeline for analytics**

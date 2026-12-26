@@ -115,17 +115,18 @@ Redis Cluster's slot-based approach or true consistent hashing,
 Elasticsearch's primary shard count cannot be changed in place. The
 `_split` and `_shrink` APIs can build a new index with a multiple or a
 factor of the original count from a write-blocked source without
-reindexing documents; any other count requires a full reindex — a
-specific, concrete operational constraint worth knowing precisely, since
-choosing shard count too small or too large upfront is a common, costly
-mistake). Each shard is additionally replicated
-(section 01 chapter 7's replication, applied here) to one or more replica
-shards for both durability and read-throughput scaling, with a query
+reindexing documents; a split target must also fit
+`index.number_of_routing_shards` (by default only doublings do), and any
+other count requires a full reindex — a specific, concrete operational
+constraint worth knowing precisely, since choosing shard count too small or
+too large upfront is a common, costly mistake). Each shard is additionally
+replicated (section 01 chapter 7's replication, applied here) to one or more
+replica shards for both durability and read-throughput scaling, with a query
 against an index scattered across all its shards and results merged and
 re-ranked centrally — a direct instance of section 01 chapter 2's fan-out
-and tail-latency concerns: a search query's latency is gated by the
-slowest shard it touches, exactly the tail-amplification math from that
-chapter, now applied concretely to search infrastructure.
+and tail-latency concerns: a search query's latency is gated by the slowest
+shard it touches, exactly the tail-amplification math from that chapter, now
+applied concretely to search infrastructure.
 
 ### Near-real-time search and the refresh interval
 
