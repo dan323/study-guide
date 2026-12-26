@@ -431,9 +431,9 @@ stateDiagram-v2
     pending --> cancelled: producer cancels
     pending --> expired: past expiry
     sending --> accepted: provider accepts
-    sending --> failed: permanent error or attempts used up
+    sending --> failed: permanent error, or not accepted and attempts used up
     sending --> pending: retry allowed or quiet hours
-    sending --> unknown: ambiguous and no resend
+    sending --> unknown: ambiguous, and no resend or attempts used up
     unknown --> accepted: delivery callback
     unknown --> failed: delivery callback
     accepted --> [*]
@@ -573,7 +573,7 @@ complaint rates, and breaker state.
 - **Buy a hosted notification platform.** Often the right answer. Build when
   volume pricing, data residency or custom priority rules justify operating it.
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **Login codes must survive a provider outage.** Two SMS providers both
   carrying live traffic, a voice or app-based alternative, and a code that stays
