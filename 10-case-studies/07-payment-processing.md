@@ -99,6 +99,12 @@ another payment return the first refund. Amounts are
 integers in the currency's minor unit, never floating point, and the number
 of decimals differs between currencies.
 
+`client_id` comes from the caller's authenticated identity, never from the
+request body. A client may read and refund only its own payments: `GET` and
+the refund reservation both filter on it, and another client's `payment_id`
+is refused. Letting one service, such as billing, refund another's payments
+would need an explicit permission, which this design does not include.
+
 ```sql
 CREATE TABLE payments (
     payment_id    uuid PRIMARY KEY,
@@ -382,24 +388,33 @@ that a failure or crash cannot erase it:
 
 ```sql
 UPDATE provider_events
-SET attempts = attempts + 1, next_attempt_at = now() + interval '60 seconds'
-WHERE event_id IN (
+SET attempts = attempts + 1,
+    next_attempt_at = now()
+        + interval '60 seconds' * power(2, least(attempts, 6))
+WHERE event_id = (
     SELECT event_id FROM provider_events
     WHERE processed_at IS NULL AND parked_at IS NULL
       AND next_attempt_at <= now()
     ORDER BY next_attempt_at
-    LIMIT 10
+    LIMIT 1
     FOR UPDATE SKIP LOCKED)
 RETURNING event_id, payload, attempts;
 ```
 
-It then applies each event and sets `processed_at` **in the same
+A claim takes one event, so an attempt is counted only for an event that is
+about to run. It costs a commit per event, so run several workers. The delay
+before the next attempt doubles from 60 s up to 64 minutes, so the tenth
+attempt comes a little over four hours after the first. A provider outage
+longer than that still parks the events that need a fetch.
+
+The worker then applies the event and sets `processed_at` **in the same
 transaction** as the payment or refund transition, so a crash leaves the
 event unprocessed, not lost. An event that still fails on its tenth attempt
 gets `parked_at` and raises an alert (section 02 chapter 4). So does one
 claimed with `attempts` above ten, without being run, which covers an event
 that crashes the worker. Parked is not processed: after a fix, clear
-`parked_at`, reset `attempts` and let it run again.
+`parked_at`, reset `attempts`, set `next_attempt_at` to `now()` and let it
+run again.
 
 Order is not trusted. The state machine refuses to move backwards, and when
 an event is ambiguous or looks stale the worker fetches the current object
@@ -502,7 +517,7 @@ CREATE INDEX refunds_to_check ON refunds (next_check_at)
     WHERE status IN ('pending', 'unknown');
 
 UPDATE payments SET refund_reserved_minor = refund_reserved_minor + $2
-WHERE payment_id = $1 AND status = 'succeeded'
+WHERE payment_id = $1 AND client_id = $3 AND status = 'succeeded'
   AND refund_reserved_minor + $2 <= amount_minor;
 ```
 
