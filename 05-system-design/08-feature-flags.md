@@ -20,7 +20,7 @@ where customers can buy it. A feature flag is the switch that controls
 whether a given appliance, already sitting in the warehouse, is currently
 on the sales floor or not — and critically, moving it onto the floor (or
 pulling it back off, the instant a defect is discovered) doesn't require
-another shipment from the factory; it's an instant, local decision made
+another shipment from the factory; it's a quick, local decision made
 at the store, completely decoupled from the shipping schedule.
 
 ## Deep explanation
@@ -175,7 +175,7 @@ fast, reliable deployment pipeline, simply deploying the change directly
 Reach for a feature flag specifically when a change carries genuine risk
 (a significant behavioral change, an unproven new dependency, a change
 whose real-world impact is hard to predict) where the ability to
-instantly disable without a redeploy, or to stage exposure gradually, is
+quickly disable without a redeploy, or to stage exposure gradually, is
 worth the added complexity — not as a default wrapper around every change
 regardless of risk.
 

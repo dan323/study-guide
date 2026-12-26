@@ -203,7 +203,7 @@ operational complexity buys you replay capability you don't need.
 - **Consumer**: a client reading messages from a topic (or queue). In
   log-structured brokers, consumers are typically organized into
   **consumer groups**: each partition within a topic is assigned to
-  exactly one consumer within a given (classic) consumer group — Kafka 4.2
+  exactly one consumer within a given consumer group — Kafka 4.2
   share groups are the exception, letting several consumers share a
   partition at the cost of its ordering — so the group as a whole
   processes the full topic in parallel, while a *different* consumer group
