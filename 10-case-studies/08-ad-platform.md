@@ -179,11 +179,53 @@ return 1
 
 **If the reservation fails.** The script returns 0 when the budget is used up, the hash is missing or the holds and expiry keys do not match it, and the call can time out. In both cases the ad server drops every ad of that campaign and tries the next-ranked candidate, with its price recomputed against the one below it. It makes at most three attempts within the latency budget, then returns 204. A single timeout never means "serve without a hold". The reservation may still have succeeded, and that orphaned hold simply expires. Only a shard that a circuit breaker has declared down gets the degraded mode in the failure table.
 
-**Releasing holds follows billing progress, not the clock.** A billing transaction can be minutes or hours behind. If holds expired on wall-clock time while their events waited in a queue, the same money could be reserved again and again. So each collector writes a marker to every partition of the event log every second: "I have forwarded every event I accepted before time T." A collector that is spooling to disk cannot move T past its oldest unsent event. A billing consumer publishes a partition's **billing watermark**, the lowest T over all registered collectors, only after everything before those markers is committed to the ledger and settled in Redis. Two kinds of event count as done without that. If Redis cannot be reached, the consumer first records in the ledger which campaigns and dates are still unsettled: one new row per batch, with its own id, so that the pacer deletes exactly the rows it read and never one added since. An event that is dead-lettered or diverted to manual review counts once it is durably set aside. A new collector joins the registry before it accepts traffic. The pacer runs a second script that releases a hold only when its expiry time is older than the lowest watermark of the campaign's partitions, and subtracts only an amount it finds in the holds hash. It reads the watermark first, then the unsettled records. For each campaign and date in them, it reads `gross_micros` from the ledger and runs a small script that only raises `settled` to that value, or the rebuild script (below) if the budget hash is missing or incomplete. It deletes the records it has settled this way, and only then releases. While a record cannot be settled, it releases nothing for that campaign. The holds of those events stay until the watermark releases them, so their money is counted twice for a while. If any part of the path stalls, holds stay, `settled + held` reaches the cap and the campaign stops. The pacer also lowers participation, and never raises it, while the watermark is more than a minute old.
+**Releasing holds follows billing progress, not the clock.** A billing transaction can be minutes or hours behind. If holds expired on wall-clock time while their events waited in a queue, the same money could be reserved again and again. So each collector writes a marker to every partition of the event log every second: "I have forwarded every event I accepted before time T." A collector that is spooling to disk cannot move T past its oldest unsent event. A billing consumer publishes a partition's **billing watermark**, the lowest T over all registered collectors, only after everything before those markers is committed to the ledger and settled in Redis. Two kinds of event count as done without that. If Redis cannot be reached, the consumer first records in the ledger which campaigns and dates are still unsettled: one new row per batch, with its own id, so that the pacer deletes exactly the rows it read and never one added since. An event that is dead-lettered or diverted to manual review counts once it is durably set aside. A new collector joins the registry before it accepts traffic. The pacer runs the release script (below), which releases a hold only when its expiry time is older than the lowest watermark of the campaign's partitions, and subtracts only an amount it finds in the holds hash. It reads the watermark first, then the unsettled records. For each campaign and date in them, it reads `gross_micros` from the ledger and runs the settlement script (below) with no auction IDs, which only raises `settled` to that value, or the rebuild script (below) if the budget hash is missing or incomplete. It deletes the records it has settled this way, and only then releases. While a record cannot be settled, it releases nothing for that campaign. The holds of those events stay until the watermark releases them, so their money is counted twice for a while. If any part of the path stalls, holds stay, `settled + held` reaches the cap and the campaign stops. The pacer also lowers participation, and never raises it, while the watermark is more than a minute old.
 
 **One collector can stall every campaign**, because every collector writes to every partition and the watermark is a minimum. So a collector that shuts down (scale-in, redeploy) first drains its spool and writes a final "leaving" marker to every partition. A consumer stops counting it on a partition only after processing that marker. Once everything before the marker is committed and settled (or counts as done, as above), it records in the registry that this collector has left this partition, and only then commits the offset past the marker, so a restarted or rebalanced consumer still knows. The registry entry is deleted once all partitions have left. A leaving marker is final: a collector that joins again does so under a new id. Alert when a single collector holds the minimum back. A dead one has no automatic bound: the wait lasts until it is restarted or an operator removes it from the registry, so give that alert a short response time. A collector that is only cut off from Kafka may still be accepting and spooling events, which the watermark would no longer cover after removal. So the operator first takes it out of the load balancer, confirms that it receives no more traffic, and lets it back only after it has joined the registry again. Removing a collector whose disk still holds events releases holds before those events are billed. When they are forwarded, the ledger still deduplicates and caps them, but the money may already have been spent again: over-delivery.
 
-After a billing transaction commits, a third script releases the matching holds and sets `settled` to the larger of its current value and the `gross_micros` the transaction returned, so running it again is harmless.
+After a billing transaction commits, the settlement script releases the matching holds and sets `settled` to the larger of its current value and the `gross_micros` the transaction returned, so running it again is harmless:
+
+```lua
+-- Settlement. KEYS: budget:{c123}:DATE, holds:{c123}:DATE, expiry:{c123}:DATE
+-- ARGV: gross_micros from the ledger, then the billed auction_ids (may be none)
+local b = redis.call('HMGET', KEYS[1], 'cap', 'settled', 'held')
+if not (b[1] and b[2] and b[3]) then
+  return 0 -- rebuild first, then run this again
+end
+for i = 2, #ARGV do
+  local amount = redis.call('HGET', KEYS[2], ARGV[i])
+  if amount then
+    redis.call('HDEL', KEYS[2], ARGV[i])
+    redis.call('ZREM', KEYS[3], ARGV[i])
+    redis.call('HINCRBY', KEYS[1], 'held', -tonumber(amount))
+  end
+end
+if tonumber(ARGV[1]) > tonumber(b[2]) then
+  redis.call('HSET', KEYS[1], 'settled', ARGV[1])
+end
+return 1
+```
+
+The release script takes expired holds in small batches, so it does not block the shard for long. The pacer repeats it until it returns 0:
+
+```lua
+-- Release. KEYS: budget:{c123}:DATE, holds:{c123}:DATE, expiry:{c123}:DATE
+-- ARGV: lowest watermark of the campaign's partitions (ms), batch size
+if redis.call('HEXISTS', KEYS[1], 'held') == 0 then
+  return 0 -- wait for a rebuild
+end
+local ids = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', '(' .. ARGV[1],
+                       'LIMIT', 0, ARGV[2])
+for _, id in ipairs(ids) do
+  local amount = redis.call('HGET', KEYS[2], id)
+  if amount then
+    redis.call('HDEL', KEYS[2], id)
+    redis.call('HINCRBY', KEYS[1], 'held', -tonumber(amount))
+  end
+  redis.call('ZREM', KEYS[3], id)
+end
+return #ids
+```
 
 **Creating and changing budgets.** The pacer creates the next day's `campaign_day` rows and then their `budget` hashes before the day begins. It inserts each row with the current budget and its version (`ON CONFLICT DO NOTHING`), then reads the campaign database again and applies anything newer with the upsert below, so a change made during the copy is not lost. A new campaign or a mid-day cap change goes into the campaign database with an outbox record that carries a version number, like any other configuration change. A budget applier consumes it and, for today's budget date and every later one that already has a row, works in this order:
 
