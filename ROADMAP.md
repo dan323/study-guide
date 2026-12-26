@@ -149,21 +149,39 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
   entry point; the Ingress object vs the Ingress Controller;
   host/path routing; centralized TLS; annotation portability vs
   Gateway API
-- ⬜ StatefulSets, DaemonSets
-- ⬜ Jobs, CronJobs
-- ⬜ Volumes
-- ⬜ Autoscaling (HPA/VPA/cluster autoscaler)
-- ⬜ Kubernetes networking (CNI, service mesh)
+- ✅ `03-statefulsets-daemonsets.md` — Stable identity, per-replica
+  storage and ordered rollout; what StatefulSets leave to Operators;
+  the unreachable-node trap; DaemonSets as one Pod per node
+- ✅ `04-jobs-cronjobs.md` — Run-to-completion semantics, retries and
+  indexed parallelism; idempotency; CronJob concurrency policy and
+  missed schedules
+- ✅ `05-volumes.md` — Volume lifetimes; PV, PVC and StorageClass;
+  access modes, zonal binding, reclaim policy and snapshots
+- ✅ `06-autoscaling.md` — Requests and limits; HPA, VPA, Cluster
+  Autoscaler and Karpenter; disruption budgets
+- ✅ `07-networking.md` — The Pod network model and CNI; how Service
+  IPs work; long-lived connection imbalance; DNS, NetworkPolicy and
+  service mesh
+
+**Section 07 — Kubernetes is complete.**
 
 ## 08 — Observability
 
-- ⬜ Logging
-- ⬜ Metrics
-- ⬜ Tracing
-- ⬜ Prometheus, Grafana
-- ⬜ OpenTelemetry, Jaeger
-- ⬜ Alerting
-- ⬜ SLIs, SLOs, SLAs
+- ✅ `01-logging.md` — Structured logging, correlation IDs, the log
+  pipeline, indexing cost, sensitive data
+- ✅ `02-metrics.md` — Metric types, cardinality, percentiles and
+  histograms, RED/USE
+- ✅ `03-tracing.md` — Spans, context propagation, head vs. tail sampling
+- ✅ `04-prometheus-grafana.md` — Scraping, storage, PromQL, scaling,
+  dashboards
+- ✅ `05-opentelemetry-jaeger.md` — OpenTelemetry API, SDK and Collector;
+  Jaeger as a trace backend
+- ✅ `06-slis-slos-slas.md` — Indicators, objectives, agreements, error
+  budgets, dependency arithmetic
+- ✅ `07-alerting.md` — Symptom-based paging, burn-rate alerts, routing,
+  detecting silence
+
+**Section 08 — Observability is complete.**
 
 ## 09 — Security
 

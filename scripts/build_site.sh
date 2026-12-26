@@ -29,8 +29,8 @@ CONTENT_PATHS=(
   05-system-design
   06-cloud
   07-kubernetes
+  08-observability
   12-figure-index
-  interview-prep/README.md
 )
 
 echo "==> Staging content into ${STAGE_DIR}/"

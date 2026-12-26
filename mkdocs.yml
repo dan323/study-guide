@@ -75,8 +75,19 @@ nav:
   - Kubernetes:
       - 07-kubernetes/01-pods-deployments-services.md
       - 07-kubernetes/02-ingress.md
-  - Interview Prep:
-      - interview-prep/README.md
+      - 07-kubernetes/03-statefulsets-daemonsets.md
+      - 07-kubernetes/04-jobs-cronjobs.md
+      - 07-kubernetes/05-volumes.md
+      - 07-kubernetes/06-autoscaling.md
+      - 07-kubernetes/07-networking.md
+  - Observability:
+      - 08-observability/01-logging.md
+      - 08-observability/02-metrics.md
+      - 08-observability/03-tracing.md
+      - 08-observability/04-prometheus-grafana.md
+      - 08-observability/05-opentelemetry-jaeger.md
+      - 08-observability/06-slis-slos-slas.md
+      - 08-observability/07-alerting.md
   - Glossary: GLOSSARY.md
   - Roadmap: ROADMAP.md
   - Figure Index: 12-figure-index/README.md
