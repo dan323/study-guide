@@ -30,6 +30,8 @@ CONTENT_PATHS=(
   06-cloud
   07-kubernetes
   08-observability
+  09-security
+  11-staff-interview
   12-figure-index
 )
 

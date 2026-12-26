@@ -567,3 +567,23 @@ be sparse until more of `01-distributed-systems/` exists.
   `08-observability/06-slis-slos-slas.md`.
 - **Burn rate** — how fast an error budget is being spent relative to a rate that would use exactly all of it over the window. See
   `08-observability/07-alerting.md`.
+- **Authentication vs. authorization** — establishing who is calling, and deciding what they may do. See
+  `09-security/01-authentication-authorization.md`.
+- **OAuth 2.0 and OIDC** — delegated access, and the login layer built on top of it. See
+  `09-security/02-oauth-oidc-jwt.md`.
+- **JWT** — a signed, readable token format carrying claims; signed is not encrypted. See
+  `09-security/02-oauth-oidc-jwt.md`.
+- **Zero trust** — authenticating and authorizing every call regardless of network location. See
+  `09-security/03-mtls-zero-trust.md`.
+- **Envelope encryption** — encrypting data with a data key that is itself encrypted by a key held in a KMS. See
+  `09-security/05-encryption.md`.
+- **Crypto-shredding** — making data unrecoverable by destroying its key. See
+  `09-security/05-encryption.md`.
+- **Credential stuffing** — trying leaked username and password pairs against another service. See
+  `09-security/06-abuse-rate-limiting.md`.
+- **Architecture decision record** — a short record of a decision, its context and consequences. See
+  `11-staff-interview/02-technical-leadership-architecture-reviews.md`.
+- **Strangler fig** — replacing a system incrementally behind a routing facade. See
+  `11-staff-interview/05-migrations-legacy-systems.md`.
+- **Conway's law** — system designs mirror the communication structure of their builders. See
+  `11-staff-interview/07-organizational-design-technical-vision.md`.

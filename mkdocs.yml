@@ -88,6 +88,22 @@ nav:
       - 08-observability/05-opentelemetry-jaeger.md
       - 08-observability/06-slis-slos-slas.md
       - 08-observability/07-alerting.md
+  - Security:
+      - 09-security/01-authentication-authorization.md
+      - 09-security/02-oauth-oidc-jwt.md
+      - 09-security/03-mtls-zero-trust.md
+      - 09-security/04-secrets-management.md
+      - 09-security/05-encryption.md
+      - 09-security/06-abuse-rate-limiting.md
+      - 09-security/07-pci-gdpr.md
+  - Staff Interview:
+      - 11-staff-interview/01-staff-vs-senior.md
+      - 11-staff-interview/02-technical-leadership-architecture-reviews.md
+      - 11-staff-interview/03-consensus-without-authority.md
+      - 11-staff-interview/04-communicating-tradeoffs.md
+      - 11-staff-interview/05-migrations-legacy-systems.md
+      - 11-staff-interview/06-incident-response-postmortems.md
+      - 11-staff-interview/07-organizational-design-technical-vision.md
   - Glossary: GLOSSARY.md
   - Roadmap: ROADMAP.md
   - Figure Index: 12-figure-index/README.md
