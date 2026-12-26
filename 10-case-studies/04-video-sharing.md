@@ -1,0 +1,580 @@
+# Design a Video-Sharing Platform
+
+## Prompt
+
+"Design a service where people can upload videos and other people can watch them."
+
+## Try it first
+
+Give yourself 45 minutes before reading on. Produce:
+
+- The questions you would ask, and the assumptions you would proceed with.
+- Numbers for delivery bandwidth, daily storage growth and encoding compute.
+- The path of one video from the uploader's disk to a viewer's screen.
+- An answer for each of these: the upload drops at 90%, an encoder dies
+  halfway, one video suddenly gets millions of viewers, and the view count
+  must survive a consumer restart.
+
+## Requirements
+
+| Question to ask | How the answer changes the design |
+|---|---|
+| On-demand only, or live too? | Live replaces the batch encoding pipeline with a streaming one and makes latency a first-class goal. Assumed: on-demand only. |
+| How soon after upload must a video be watchable? | "Seconds" forces progressive encoding and early publishing. Assumed: a low-resolution version within a few minutes for typical videos, full quality later. |
+| Maximum length and size? | Multi-hour files make resumable upload and chunked encoding mandatory. Assumed: up to 4 hours and 50 GB. |
+| Which devices and networks? | Variable mobile networks require adaptive bitrate. Old devices constrain codecs. Assumed: phones, browsers, TVs, with H.264 as the baseline every client plays. |
+| Public, private, paid? | Access control at the CDN edge, not only at the API. Assumed: public and private, no DRM. |
+| How exact and how fresh must view counts be? | Money paid per view needs an auditable pipeline. A displayed counter tolerates delay. Assumed: display counts may lag by about a minute, and payout figures are recomputed offline from raw events. |
+| One region or worldwide? | Worldwide viewing needs a CDN. Assumed: viewers worldwide, metadata writes in one region. |
+
+Out of scope: recommendations, search, comments, ads, content moderation
+(it would be another stage that gates publishing).
+
+## Estimation
+
+All inputs below are assumptions to state aloud.
+
+**Delivery.** 100 million daily viewers, 30 minutes each, 3 Mbps average
+delivered bitrate.
+
+```text
+Bytes per viewer per day = 1,800 s x 3 Mbit/s = 5,400 Mbit = 675 MB
+Total per day            = 675 MB x 100M      = 67.5 PB
+Average egress           = 67.5e15 x 8 / 86,400 = 6.25 Tbit/s
+Peak (assume 2x)         = 12.5 Tbit/s, about 4.2M concurrent viewers
+```
+
+No single origin serves this. A CDN is part of the design from the start,
+and its bill is probably the largest line item:
+
+```text
+67.5 PB/day x 30 = 2.025e9 GB/month
+At an assumed negotiated $0.02/GB: about $40M/month
+```
+
+Public list prices are higher than this assumption at low volume. The point
+is the sensitivity: **cutting delivered bytes by 10% saves about $4M a
+month**, which can justify a lot of encoding compute.
+
+**Uploads.** 500,000 videos a day, 10 minutes each, 8 Mbps source.
+
+```text
+One source file = 600 s x 8 Mbit/s = 4,800 Mbit = 600 MB
+Sources per day = 600 MB x 500,000 = 300 TB
+Ingest          = 300e12 x 8 / 86,400 = 28 Gbit/s average, 83 Gbit/s at 3x peak
+```
+
+**Storage.** An encoding ladder of 0.4, 0.8, 1.4, 2.8 and 5.0 Mbps (240p to
+1080p) totals 10.4 Mbps of video (audio adds a little), so renditions of one video take
+600 x 10.4 / 8 = 780 MB, or 390 TB a day. With sources, 690 TB a day, about
+250 PB a year. Object storage prices already include its internal
+redundancy, so do not multiply by 3 again. At this size, moving cold data to
+cheaper tiers matters.
+
+**Encoding.** Assume the whole H.264 ladder costs 10 core-seconds per second
+of source. Real figures vary several-fold with preset, resolution and
+hardware, so measure before buying.
+
+```text
+Source video per day = 500,000 x 600 s = 3e8 s
+Average              = 3e8 x 10 / 86,400 = about 35,000 cores busy
+Peak arrival (3x)    = about 104,000 cores' worth of work per second
+```
+
+**Views.** At 10 views per viewer per day, 1 billion views a day is about
+11,600 view events a second on average and 23,000 at a 2x peak.
+
+## API and data model
+
+```text
+POST /uploads                        header Idempotency-Key
+     {"filename": "a.mp4", "size_bytes": 600000000}
+     -> {"upload_id", "video_id", "part_size"}
+POST /uploads/{upload_id}/part-urls  {"part_numbers": [1, 2, 3]}
+     -> presigned PUT URLs
+GET  /uploads/{upload_id}/parts      -> parts the store already holds
+POST /uploads/{upload_id}/complete   {"parts": [{"number": 1, "etag": "abc"}]}
+GET  /videos/{video_id}/playback     -> manifest URL plus a short-lived edge token
+POST /videos/{video_id}/views        {"session_id": "5f0c", "watched_ms": 31000}
+```
+
+Every endpoint that takes an `upload_id` or a private `video_id` checks
+ownership or permission.
+
+```sql
+CREATE TABLE videos (
+    video_id     uuid PRIMARY KEY,
+    owner_id     bigint NOT NULL,
+    status       text NOT NULL CHECK (status IN
+                 ('uploading', 'processing', 'ready', 'failed', 'removed')),
+    visibility   text NOT NULL CHECK (visibility IN ('public', 'private')),
+    generation   int NOT NULL DEFAULT 1,  -- bumped on every re-encode
+    manifest_key text,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE uploads (
+    upload_id         uuid PRIMARY KEY,
+    video_id          uuid NOT NULL REFERENCES videos,
+    owner_id          bigint NOT NULL,
+    idempotency_key   text NOT NULL,
+    request_hash      text NOT NULL,
+    object_key        text NOT NULL,
+    storage_upload_id text,
+    part_size         bigint NOT NULL,
+    state             text NOT NULL CHECK (state IN
+                      ('initiating', 'open', 'completing', 'completed', 'aborted')),
+    updated_at        timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (owner_id, idempotency_key)
+);
+
+CREATE TABLE transcode_tasks (
+    video_id    uuid NOT NULL REFERENCES videos,
+    generation  int NOT NULL,
+    rendition   text NOT NULL,   -- '360p', '720p', 'audio', 'split', 'package'
+    chunk_no    int NOT NULL,
+    state       text NOT NULL CHECK (state IN
+                ('blocked', 'pending', 'leased', 'done', 'failed')),
+    priority    int NOT NULL,
+    lease_token bigint NOT NULL DEFAULT 0,
+    lease_until timestamptz,
+    attempts    int NOT NULL DEFAULT 0,
+    output_key  text,
+    PRIMARY KEY (video_id, generation, rendition, chunk_no)
+);
+
+CREATE TABLE outbox (
+    event_id     uuid PRIMARY KEY,
+    event_type   text NOT NULL,
+    payload      jsonb NOT NULL,
+    published_at timestamptz
+);
+
+CREATE TABLE view_counts (
+    video_id     uuid NOT NULL,
+    window_start timestamptz NOT NULL,
+    partition_id int NOT NULL,   -- event log partition that produced the row
+    views        bigint NOT NULL,
+    PRIMARY KEY (video_id, window_start, partition_id)
+);
+```
+
+Video bytes never go in the database. They live in object storage under keys
+that include `video_id` and `generation`.
+
+## Baseline design
+
+<a id="fig-cs-video-baseline"></a>
+**Figure 10.4.1: baseline with one application server, one worker and direct file download**
+
+```mermaid
+flowchart LR
+    U["Uploader"] -->|"one HTTP request"| App["Application server"]
+    App --> Disk["Server disk"]
+    App --> DB["Database"]
+    Disk --> W["Single encoder<br/>(one MP4 output)"]
+    W --> Disk
+    V["Viewer"] -->|"download MP4"| App
+```
+
+The server receives the file, writes it to disk, a background job produces
+one MP4, and viewers download it with HTTP range requests. For an internal
+tool with a few hundred users this is a reasonable design. Say so, then
+break it.
+
+## Stress it
+
+### Round 1: uploads fail and the application server is a pipe
+
+A 600 MB source on a 10 Mbps uplink takes 4,800 / 10 = 480 seconds. One
+dropped connection at minute 7 restarts from zero. At peak, proxying uploads
+also pushes 83 Gbit/s through application servers, and each deploy kills the
+uploads in flight.
+
+**Fix:** the client uploads parts directly to object storage using presigned
+URLs (multipart upload). The application server handles only control calls.
+In S3, parts are 5 MiB to 5 GiB (the last may be smaller) with at most
+10,000 per upload, so choose `part_size` as the larger of 8 MiB and
+`size / 10,000` rounded up. A 600 MB file is 72 parts of 8 MiB. To resume,
+the client asks which parts exist and sends only the missing ones.
+
+<a id="fig-cs-video-resumable-upload"></a>
+**Figure 10.4.2: resumable multipart upload with a recoverable completion state**
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant API as Upload API
+    participant DB as Database
+    participant S as Object storage
+
+    C->>API: POST /uploads (Idempotency-Key)
+    API->>DB: insert upload, state initiating, unique key
+    API->>S: create multipart upload
+    API->>DB: save storage id, state open
+    API-->>C: upload_id, part_size
+    C->>API: request part URLs
+    API-->>C: presigned URLs
+    C->>S: PUT parts in parallel, retry failed parts
+    C->>API: complete (part list)
+    API->>DB: state open to completing
+    API->>S: complete multipart upload
+    API->>DB: one transaction, completed + processing + outbox row
+    API-->>C: accepted
+```
+
+The order matters at both ends:
+
+- **Initiation.** `INSERT ... ON CONFLICT (owner_id, idempotency_key) DO
+  NOTHING` claims the key atomically in state `initiating`, in the same
+  transaction that inserts the `videos` row first. If the upload insert does
+  nothing, roll back, which discards that `videos` row, and read the
+  existing upload. A different `request_hash` is rejected. If the row is still
+  `initiating`, the retry creates a storage upload and saves it with
+  `UPDATE uploads SET storage_upload_id = $2, state = 'open' WHERE
+  upload_id = $1 AND state = 'initiating'`. A caller that updates zero rows
+  aborts its own storage upload.
+- **Completion.** `completing` is a pending state, not a done marker. A
+  reconciler picks up rows stuck there, checks whether the object exists,
+  and either runs the final transaction or retries the storage call. The
+  final transaction is conditional on `state = 'completing'`, so two
+  finishers produce one outbox row.
+
+The outbox pattern (section 02
+chapter 5) gets the "start encoding" event out without a dual write. It can
+be delivered more than once. The consumer inserts tasks under their primary
+key with `ON CONFLICT DO NOTHING`.
+
+**Cost:** more client logic, CORS and URL-expiry handling, and abandoned
+parts that are billed until removed. Add a lifecycle rule that aborts
+incomplete multipart uploads after a few days, and tell a client resuming
+later than that to start again. Uploaded files are untrusted: verify size
+and type after completion, and run decoders in a sandbox.
+
+### Round 2: encoding falls behind
+
+With one worker, a queue forms at once. Even with a fleet, one machine per
+video is slow for long files: a 2-hour video at 10 core-seconds per second
+on 32 cores takes 7,200 x 10 / 32 = 2,250 s, about 38 minutes, assuming the
+encoder uses all cores well (it usually does not).
+
+**Fix:** split the source into chunks at keyframe boundaries (about one
+minute each), encode each (rendition, chunk) pair as an independent task,
+then package. A 2-hour video becomes 120 chunks per rendition. A failure
+loses one chunk, not an hour. Audio is encoded as one separate track, which
+avoids audible gaps at chunk joins.
+
+<a id="fig-cs-video-transcode-dag"></a>
+**Figure 10.4.3: transcoding graph from source to published manifest**
+
+```mermaid
+flowchart TD
+    Src["Source object"] --> Split["split and probe"]
+    Split --> Low["360p tasks<br/>(high priority)"]
+    Split --> High["240p, 480p, 720p, 1080p tasks"]
+    Split --> Aud["audio task"]
+    Low --> P1["package and publish<br/>early manifest"]
+    Aud --> P1
+    High --> P2["package and publish<br/>full manifest"]
+    P1 --> P2
+```
+
+A fleet of 50,000 cores covers the 35,000-core average but not the peak of
+104,000. During a 4-hour peak the backlog grows by
+(104,000 - 50,000) x 14,400 = 7.8e8 core-seconds. If off-peak arrivals are
+about 20,000 cores' worth, the spare 30,000 cores drain it in about 7 hours.
+That is unacceptable for a creator waiting to publish, but acceptable for
+1080p. So schedule by priority: assume 360p costs 1 core-second per source
+second, which is about 10,400 cores at peak and always fits. The early
+publish becomes possible without buying peak capacity.
+
+The delay is still chunk time plus queueing plus packaging. Autoscale on the
+age of the oldest pending task, not on CPU
+(section 05 chapter 10).
+Preemptible instances suit this work because tasks are short and repeatable.
+
+**Cost:** a task graph with its own state, more small objects, and encoder
+settings that must force aligned keyframes and consistent quality across
+chunks. Very short videos should skip splitting. Priorities can starve the
+high renditions, so age tasks upward.
+
+### Round 3: 12.5 Tbit/s of delivery, on bad networks
+
+Serving from origin is impossible, and a single 5 Mbps MP4 stalls on a
+2 Mbps connection while wasting bytes on a viewer who leaves after 20
+seconds.
+
+**Fix, part one: adaptive bitrate.** Package each rendition into short
+segments (4 seconds here, with a keyframe at the start of each, aligned
+across renditions). The player reads a master playlist, then picks a
+rendition per segment from its measured throughput and buffer level. This
+is HLS. DASH works the same way.
+
+```text
+#EXTM3U
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360,CODECS="avc1.4d401e,mp4a.40.2"
+360p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3400000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"
+720p/index.m3u8
+```
+
+This is a shortened example with audio muxed into each variant. With the
+single audio track from round 2, declare it with `EXT-X-MEDIA` and reference
+it from each variant.
+
+**Fix, part two: CDN with immutable URLs** and request collapsing. Segment
+keys contain `video_id/generation/rendition/segment`, so they never change
+and can be cached for a long time. A re-encode writes a new generation. No
+purge is needed for updates (see
+section 04 chapter 6).
+
+At peak, 4.2M viewers fetching a 4-second segment each make about 1M
+video segment requests a second, and separate audio segments add about as
+many again. What the origin sees depends on the **byte hit
+ratio**:
+
+```text
+95% hit ratio: 12.5 Tbit/s x 0.05 = 625 Gbit/s to origin
+99% hit ratio: 12.5 Tbit/s x 0.01 = 125 Gbit/s to origin
+```
+
+Going from 95% to 99% cuts origin load five times. A mid-tier cache (an
+origin shield) lets many edge locations share one upstream fetch.
+
+<a id="fig-cs-video-delivery"></a>
+**Figure 10.4.4: playback path through edge cache, shield and object storage**
+
+```mermaid
+flowchart LR
+    P["Player"] -->|"playback request"| API["Playback API"]
+    API -->|"manifest URL and token"| P
+    P -->|"playlists and segments"| E["CDN edge"]
+    E -->|"miss"| Sh["Origin shield"]
+    Sh -->|"miss"| S["Object storage<br/>(private)"]
+```
+
+**Cost:** many times more objects and requests, a player that needs tuning,
+and longer segments versus shorter is a real trade: shorter adapts faster
+and starts sooner but means more requests and worse compression.
+
+### Round 4: the view counter
+
+`UPDATE videos SET views = views + 1` for 23,000 events a second is
+survivable only if evenly spread. It is not: assume one popular video gets
+20,000 of them, all queuing on one row lock.
+
+**Fix:** accept events into a durable log, aggregate in a stream processor,
+and write windowed counts. Partition the log by `session_id`, not
+`video_id`, so a hot video spreads over all partitions and duplicates of one
+session still meet in the same partition
+(section 01 chapter 8).
+
+<a id="fig-cs-video-view-counting"></a>
+**Figure 10.4.5: view events aggregated per partition and summed on read**
+
+```mermaid
+flowchart LR
+    P["Players"] --> I["Ingest API"]
+    I --> L["Event log<br/>(partitioned by session)"]
+    L --> A["Stream processor<br/>(dedup, window counts)"]
+    A --> T["view_counts table"]
+    T --> C["Cached total per video"]
+    L --> Raw["Raw event archive"]
+    Raw --> B["Offline recount<br/>(payouts, fraud)"]
+```
+
+**Cost:** counts lag, a new moving part, and a number that can differ from
+the offline recount. Publish which one is authoritative for money.
+
+## Deep dive
+
+### Publishing correctly when every worker can retry
+
+Workers crash, stall and come back. A worker claims a task with a lease:
+
+```sql
+UPDATE transcode_tasks t
+SET state = 'leased', lease_token = t.lease_token + 1,
+    lease_until = now() + interval '5 minutes', attempts = t.attempts + 1
+WHERE (t.video_id, t.generation, t.rendition, t.chunk_no) = (
+    SELECT video_id, generation, rendition, chunk_no
+    FROM transcode_tasks
+    WHERE (state = 'pending' OR (state = 'leased' AND lease_until < now()))
+      AND attempts < 5
+    ORDER BY priority DESC
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING t.*;
+```
+
+`SKIP LOCKED` lets many workers claim without waiting on each other. The
+worker writes output to a key that includes its `lease_token`, **then**
+records success:
+
+```sql
+UPDATE transcode_tasks
+SET state = 'done', output_key = $6
+WHERE video_id = $1 AND generation = $2 AND rendition = $3 AND chunk_no = $4
+  AND state = 'leased' AND lease_token = $5;
+```
+
+- A stale worker whose lease was taken over updates zero rows. Its output is
+  an orphan object and cannot overwrite the winner's file.
+- A crash between upload and update leaves the task `leased`. It expires and
+  runs again. Work can be done twice, and one result is recorded.
+- Long tasks extend the lease with a heartbeat conditional on the token.
+- A task that keeps crashing the decoder is a poison message
+  (section 02 chapter 4).
+  A sweeper marks tasks `failed` once their fifth lease expires, then fails
+  the video (or drops that rendition) and keeps the input for inspection.
+
+The first task is `split`, which inserts the rest once it knows the chunk
+count. The two `package` tasks are chunk 0 (early) and chunk 1 (full).
+Downstream tasks start `blocked`. After finishing, a transaction locks the
+`videos` row, checks whether all inputs of the next stage are `done`, and
+moves that stage to `pending`. The lock matters: without it, the last two
+chunks can each see the other as unfinished and nobody unblocks packaging.
+The update is conditional on `state = 'blocked'`, and a periodic sweeper
+covers a worker that dies between the two transactions.
+
+Publishing is one last ordering rule: upload all segments, then the media
+playlists, then the master playlist, then set `manifest_key` and `status`
+with a condition on `generation` and `status <> 'removed'`. A CDN can cache
+a 404, so never hand out a URL before the object exists. The early and full
+master playlists use different keys.
+
+### View counting that survives restarts
+
+Define a view first: for example, 30 seconds watched (or the whole video if
+shorter), once per session per video. That is a product rule, and a client
+reporting `watched_ms` can lie, so rate-limit and check plausibility
+server-side.
+
+- The client can retry and the log can redeliver. The processor deduplicates
+  on (`video_id`, `session_id`) with a bounded retention, say 24 hours. A
+  duplicate arriving later counts again. That limit is part of the
+  definition.
+- Windows are assigned from the log's append timestamp, so replaying the log
+  assigns the same window.
+- The processor checkpoints dedup state, window counts and input offsets
+  together. After a crash it restores the checkpoint and reprocesses.
+- The sink **sets** the value rather than adding to it:
+  `INSERT ... ON CONFLICT (video_id, window_start, partition_id) DO UPDATE
+  SET views = EXCLUDED.views`. Replaying a window rewrites the row instead
+  of doubling it. During a replay a row can briefly go backwards, and an old
+  processor that is still alive must be fenced off.
+- Changing the partition count moves sessions between partitions, which
+  breaks both dedup and the row key. Over-provision partitions up front, or
+  cut over to a new topic at a window boundary.
+
+The displayed total is the sum over rows, cached for a few seconds and
+rolled into coarser windows as they age. For unique viewers, Redis
+HyperLogLog gives an estimate in small fixed memory
+(section 03 chapter 7). It is not
+suitable for payouts.
+
+### Where to spend encoding compute
+
+A newer codec (AV1 for example) lowers bitrate at higher encoding cost.
+Assume 30% fewer bytes, 10 times the H.264 encoding cost, $0.02 per
+core-hour, and an average view of 3 minutes (30 minutes / 10 views).
+
+```text
+Extra encode, 10-min video = 600 s x 100 = 60,000 core-s = 16.7 core-h = $0.33
+Bytes per view             = 180 s x 3 Mbit/s / 8 = 67.5 MB
+Saving per view            = 30% x 67.5 MB x $0.02/GB = $0.0004
+Break-even                 = 0.33 / 0.0004 = about 800 views
+```
+
+If only 60% of viewers can decode it, break-even is about 1,400 views
+(ignoring the extra storage). So encode H.264 for everything, and re-encode
+with the better codec only when a video passes a view threshold. This rests
+on views being heavily skewed toward a small share of videos, which you
+should confirm from data. The same skew argues for moving old, unwatched
+sources and top renditions to colder storage.
+
+### Cache behavior for private and removed videos
+
+The playback API checks permission and returns a short-lived signed cookie
+or URL. The edge validates it, and the token is kept **out of the cache
+key**, otherwise each viewer gets a private cache entry and the hit ratio
+collapses
+(section 06 chapter 5). Object storage
+accepts reads only from the CDN.
+
+Removing a video: set `status = 'removed'`, stop issuing tokens, purge the
+CDN path, then delete objects. Purges take time and tokens already issued
+work until they expire, so access ends within a bounded window, not
+instantly. Public videos without tokens depend entirely on the purge. Bytes
+already on a viewer's device cannot be recalled.
+
+## Failure modes
+
+| What fails | Effect | Handling |
+|---|---|---|
+| Upload API | New and completing uploads stall, part PUTs with issued URLs continue | Stateless replicas, client retries with backoff and jitter (section 05 chapter 7) |
+| Metadata database | No uploads, task claims or new playback tokens | Replica with failover, short metadata cache for public playback. An asynchronous replica can lose recent writes on failover, so reconcile against object storage |
+| Outbox relay | Videos sit in `processing` | Alert on oldest unpublished row. It resumes where it left off |
+| Encoder | Task lease expires | Another worker retries |
+| Object storage in one region | Cache misses fail, cached content still plays | Cross-region replication for popular content if the availability target needs it |
+| CDN edge or region | Viewers in that area rerouted, more origin misses | Shield and collapsing limit the surge. A second CDN is the answer to a provider-wide outage |
+| Newly popular video | Many simultaneous misses on the same segments | Request collapsing and shield (section 05 chapter 4 on thundering herds) |
+| Stream processor | View counts freeze | Restore checkpoint and catch up, provided log retention exceeds the outage |
+| Event log unavailable | View events cannot be accepted | Client buffers briefly. Playback must not depend on it, and some views may be lost |
+
+## Rejected options
+
+| Option | Why not here | What would make it right |
+|---|---|---|
+| Video blobs in the database | Cost, backup size, no CDN-friendly delivery | Tiny clips at tiny scale with a need for one backup unit |
+| Proxying uploads through application servers | 83 Gbit/s at peak and fragile long requests | Small files, or bytes that must be inspected inline |
+| Progressive MP4 download | No adaptation to bandwidth | Short clips on reliable networks |
+| Encoding renditions on demand at first view | Start-up delay and a compute spike exactly when popular | A very large catalog that is almost never watched |
+| Running your own edge network | Large fixed cost and operational burden | Traffic large enough that the CDN bill exceeds the cost of building, which 2 EB a month may well be |
+| A synchronous counter increment per view | Hot-row contention, duplicates on retry | Low traffic, approximate counts acceptable |
+| Peer-to-peer delivery | Unpredictable quality, mobile upload and privacy costs | Very large simultaneous audiences on good networks |
+
+## Follow-ups
+
+- **Live streaming.** Segments are produced as the stream arrives, playlists
+  change constantly and need very short TTLs, and encoding must keep up with
+  real time. Low-latency variants use partial segments.
+- **Watchable within seconds of upload.** Start encoding the first chunks
+  while later parts are still uploading. This depends on the container
+  layout: an MP4 with its index at the end cannot be decoded early.
+- **Paid content.** Add DRM with a license service. Signed URLs control who
+  can fetch, not what they do with the bytes.
+- **Exact view counts for payments.** Reconcile from the raw archive with
+  stronger fraud filtering, close each period after a stated lateness limit,
+  and record adjustments afterward.
+- **Data residency.** Keep sources and renditions in region, which conflicts
+  with a global cache and needs per-video distribution rules.
+- **Cost must fall by half.** Trim the ladder for rarely watched videos,
+  tune bitrate per title, cap default resolution on small screens, raise hit
+  ratio, and negotiate or move delivery.
+
+## Common Mistakes
+
+- Sending upload bytes through the application server and having no resume.
+- Treating "upload complete" as "video ready".
+- Marking a task or upload done before the output durably exists.
+- One encoding job per video, so one crash repeats hours of work.
+- Saying "add a CDN" without cache keys, immutable URLs, hit ratio or cost.
+- Putting a per-user token in the cache key.
+- Partitioning view events by `video_id` and creating a hot partition.
+- Promising exact view counts from a pipeline with retries and bounded
+  deduplication.
+
+## Key Takeaways
+
+- Delivery dominates: estimate egress and its cost first, then let it drive
+  codec, ladder and caching decisions.
+- Keep video bytes off your application servers in both directions.
+- Make encoding a graph of small retryable tasks with leases, and publish
+  only after every referenced object exists.
+- Immutable, versioned segment URLs turn cache invalidation into a problem
+  you only face for removals.
+- A view count is a defined, approximate, delayed aggregate. State the
+  definition and the authoritative source.
