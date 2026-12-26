@@ -2,30 +2,30 @@
 
 ## Motivation
 
-Azure completes the same exercise section 06 chapter 7 ran for GCP:
-most of this section's AWS material maps onto a direct Azure
-equivalent, and the underlying distributed-systems reasoning from
-section 01 through section 05 doesn't change at all based on which
-cloud is running underneath. Azure's own genuine departures from the
-AWS model are different from GCP's, though, and cluster around two
-specific areas worth knowing precisely: identity is architected as a
-genuinely separate directory service rather than a single unified IAM
-system, and Azure's messaging story is split across four services by
-feature richness rather than AWS's three-way split by delivery model —
-neither is a naming difference, both are structural ones.
+Azure completes the same exercise section 06 chapter 7 ran for GCP: most
+of this section's AWS material maps onto a direct Azure equivalent, and
+the underlying distributed-systems reasoning from section 01 through
+section 05 doesn't change at all based on which cloud is running
+underneath. Azure's own genuine departures from the AWS model are
+different from GCP's, though, and cluster around two specific areas
+worth knowing precisely: identity is architected as a genuinely separate
+directory service rather than living inside IAM as AWS users and roles
+do, and Azure's messaging story is split across four services by feature
+richness rather than AWS's three-way split by delivery model — neither
+is a naming difference, both are structural ones.
 
 ## Intuition
 
 Continuing section 06 chapter 7's rental-car framing: most of Azure's
-lineup is the same car with Microsoft's badge on the hood. But
-identity is the clearest place the framing breaks down — AWS and GCP
-each keep the car keys (identity) and the parking permit (permissions)
-in the same glovebox; Azure keeps them in two separate offices
-entirely: **Microsoft Entra ID** (formerly Azure AD) is the directory of
-who exists at all, and **Azure RBAC** is the separate system deciding
-what an already-identified principal can do to a specific resource —
-a genuinely different filing system, not just a different label on the
-same drawer.
+lineup is the same car with Microsoft's badge on the hood. But identity
+is the clearest place the framing breaks down — AWS IAM can keep the car
+keys (identity) and the parking permit (permissions) in the same
+glovebox; Azure, much as GCP does with Cloud Identity and Cloud IAM,
+keeps them in two separate offices: **Microsoft Entra ID** (formerly
+Azure AD) is the directory of who exists at all, and **Azure RBAC** is
+the separate system deciding what an already-identified principal can do
+to a specific resource — a genuinely different filing system, not just a
+different label on the same drawer.
 
 ## Service equivalents at a glance
 
@@ -44,11 +44,13 @@ same drawer.
 
 ## Deep explanation
 
-### Identity: a separate directory service, not a unified IAM system
+### Identity: a separate directory service, not part of IAM
 
 Section 06 chapter 1 covers AWS IAM as one system: it identifies
-principals *and* decides what they can do, in the same service. Azure
-splits this in two. **Microsoft Entra ID** is the directory —
+principals *and* decides what they can do, in the same service (though
+many organizations federate people in from an external directory through
+IAM Identity Center). Azure makes the split explicit, as GCP does between
+Cloud Identity and Cloud IAM. **Microsoft Entra ID** is the directory —
 users, groups, service principals, and the trust relationships between
 organizations — entirely separate from **Azure RBAC**, which handles
 authorization: a **role assignment** binds a security principal (from
@@ -58,7 +60,7 @@ resource), inheriting downward the same way GCP's IAM bindings do
 (section 06 chapter 7).
 
 <a id="fig-azure-identity-vs-rbac"></a>
-**Figure 6.8.1: Entra ID (who exists) is a separate service from Azure RBAC (what they can do), unlike AWS/GCP's single unified IAM**
+**Figure 6.8.1: Entra ID (who exists) is a separate service from Azure RBAC (what they can do)**
 
 ```mermaid
 flowchart TD
@@ -67,16 +69,17 @@ flowchart TD
     MG --> Sub["Subscription"]
     Sub --> RG["Resource Group"]
     RG --> Res["Resource"]
-    Policy["Azure Policy<br/>(restricts, like an AWS SCP)"] -.->|"caps the maximum,<br/>doesn't grant"| MG
+    Policy["Azure Policy"] -.->|"constrains resource state<br/>and changes, doesn't grant"| MG
 ```
 
-The restriction-only, SCP-shaped guardrail here is **Azure Policy**,
-applied at a Management Group or Subscription, structurally the same
-"restricts, never grants" role section 06 chapter 1 assigns to Service
-Control Policies and section 06 chapter 7 assigns to GCP's Organization
-Policies. The genuinely distinctive point, worth stating precisely: an
-AWS or GCP engineer's instinct is to look for "the IAM service" as one
-system to reason about; on Azure, identity and authorization are two
+The organization-wide guardrail here is **Azure Policy**, applied at a
+Management Group or Subscription. It never grants anything, but it is not
+a full SCP equivalent: it governs resource properties and changes to
+resources (and can block some actions, such as deletes), much like GCP's
+Organization Policies, and it cannot deny a data read the way an SCP can.
+The genuinely distinctive point, worth stating precisely: an AWS
+engineer's instinct is to look for "the IAM service" as one system to
+reason about; on Azure, identity and authorization are two
 separate services with two separate consoles and APIs, and conflating
 them (assuming a Conditional Access policy in Entra ID and an RBAC role
 assignment are the same kind of control) is a specific, checkable
@@ -100,16 +103,18 @@ database offering, and its distinctiveness is a different axis from
 Spanner's (section 06 chapter 7): rather than picking one fixed global-
 consistency guarantee, Cosmos DB exposes **five explicit, selectable
 consistency levels** — strong, bounded staleness, session, consistent
-prefix, and eventual — configurable per container, letting an
-application pick its point on section 01 chapter 5's consistency
-spectrum explicitly, rather than the database picking one point for
-every workload the way Aurora (a fixed quorum-replicated model) or
-Spanner (a fixed externally-consistent model) each do. This is worth
-naming as its own, third kind of design decision: Cosmos DB's
-contribution isn't "yet another globally distributed database," it's
-making the consistency-vs-latency tradeoff an explicit, per-workload
-dial rather than a single architectural commitment baked into the
-service.
+prefix, and eventual. The default is set per account, and a client or
+request can override it (normally only to a weaker level); it is not a
+per-container setting. Strong consistency is unavailable on accounts
+with multi-region writes. This lets an application pick its point on
+section 01 chapter 5's consistency spectrum explicitly, rather than the
+database picking one point for every workload the way Aurora (a fixed
+quorum-replicated model) or Spanner (a fixed externally-consistent
+model) each do. This is worth naming as its own, third kind of design
+decision: Cosmos DB's contribution isn't "yet another globally
+distributed database," it's making the consistency-vs-latency tradeoff
+an explicit dial rather than a single architectural commitment baked
+into the service.
 
 ### Messaging: four services split by feature richness, not by delivery model
 
@@ -137,13 +142,13 @@ durable the way GCP Pub/Sub's subscriptions are), plus sessions
 (ordered, stateful message groups) and transactional operations across
 multiple messages, closer in spirit to RabbitMQ's routing sophistication
 (section 02 chapter 1) than to SQS's simplicity. **Event Grid** is
-built for reactive, event-driven routing between services and AWS
+built for reactive, event-driven routing between services and Azure
 resources reacting to state changes — the closest Azure analog to
 EventBridge. **Event Hubs** is Azure's actual Kinesis/Kafka equivalent:
 a partitioned, high-throughput, retained log with independent consumer
-groups reading at their own offsets — unlike GCP, which has no clean
-native Kinesis equivalent (section 06 chapter 7), Azure's Event Hubs
-covers that exact shape directly.
+groups reading at their own offsets — where GCP's answer is its managed
+Kafka service rather than Pub/Sub (section 06 chapter 7), Azure's Event
+Hubs covers that shape directly.
 
 ### Networking and containers: Front Door's convergence, and Container Apps' abstraction
 
@@ -171,10 +176,10 @@ Kubernetes at all.
 
 | Decision | Gains | Costs |
 |---|---|---|
-| Treating Entra ID and Azure RBAC as one system | Faster mental model matching AWS/GCP's unified IAM | Misses that identity and authorization are genuinely separate services with separate consoles/APIs |
+| Treating Entra ID and Azure RBAC as one system | Faster mental model matching AWS IAM | Misses that identity and authorization are genuinely separate services with separate consoles/APIs |
 | Choosing Queue Storage over Service Bus | Simpler, cheaper for pure point-to-point work distribution | No native topics/subscriptions, sessions, or transactional messaging |
 | Choosing Service Bus over Queue Storage | Native fan-out with per-subscription durability, sessions, transactions | More expensive, more configuration surface than a plain queue |
-| Cosmos DB's tunable consistency | Lets each workload pick its own consistency/latency point explicitly | Requires understanding all five levels correctly rather than one fixed guarantee |
+| Cosmos DB's tunable consistency | Lets each account, client or request pick a consistency/latency point explicitly | Requires understanding all five levels correctly rather than one fixed guarantee |
 | Container Apps over AKS directly | Simpler surface, no cluster to manage | Less direct control than operating AKS yourself; still inherits some Kubernetes-ecosystem concepts (KEDA) in its configuration |
 
 ## When you would NOT need this chapter's distinctions at all
@@ -223,8 +228,8 @@ question didn't ask for.
 
 ## Common Mistakes
 
-- Assuming Azure has one unified IAM service the way AWS and GCP do,
-  rather than a separate identity directory (Entra ID) and
+- Assuming Azure has one unified IAM service the way AWS IAM can be
+  used, rather than a separate identity directory (Entra ID) and
   authorization layer (RBAC).
 - Assuming Blob Storage's Archive tier behaves like GCS's cold tiers
   (no retrieval delay) rather than like AWS Glacier (hours-long
@@ -250,20 +255,21 @@ question didn't ask for.
 ## Key Takeaways
 
 - Azure separates identity (Microsoft Entra ID) from authorization
-  (Azure RBAC) into two distinct services, unlike AWS and GCP's unified
-  IAM systems; Azure Policy is Azure's SCP/Organization-Policy-shaped
-  restriction-only guardrail.
+  (Azure RBAC) into two distinct services, as GCP does with Cloud
+  Identity and Cloud IAM and unlike AWS IAM's own users and roles; Azure
+  Policy is a never-grants guardrail on resource configuration and
+  changes, closer to GCP's Organization Policies than to a full SCP.
 - Blob Storage's Archive tier imposes a Glacier-like retrieval delay,
   unlike GCS's cold tiers — cold storage retrieval behavior is not
   uniform across the three clouds.
-- Cosmos DB's distinctiveness is its five explicit, per-container-
-  selectable consistency levels, making the consistency-vs-latency
-  tradeoff an application-level choice rather than a single fixed
-  architectural commitment.
+- Cosmos DB's distinctiveness is its five explicit consistency levels
+  (set per account, overridable per request), making the
+  consistency-vs-latency tradeoff an application-level choice rather
+  than a single fixed architectural commitment.
 - Azure splits AWS's three-way messaging model across four services
   differentiated by broker feature richness (Queue Storage, Service
-  Bus, Event Grid, Event Hubs) — and, unlike GCP, has a direct native
-  Kinesis/Kafka equivalent in Event Hubs.
+  Bus, Event Grid, Event Hubs) — with Event Hubs as its native
+  Kinesis/Kafka-shaped log.
 - Azure Front Door converges global load balancing, CDN, and WAF into
   one service, echoing GCP's global-by-default networking philosophy
   against AWS's regional-plus-CloudFront model; Container Apps is an

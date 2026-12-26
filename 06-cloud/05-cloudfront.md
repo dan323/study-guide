@@ -25,10 +25,11 @@ A monthly, groceries get restocked from Factory B daily," each aisle
 policy. **Origin access control** is the factory's loading dock
 refusing every truck that doesn't carry the warehouse chain's own
 badge — no one gets to the factory floor directly, only through the
-warehouse network in front of it. A **signed URL** is a dated,
-one-time-use ticket: it grants entry to one specific item until a
-printed expiry time, after which the ticket is worthless on its own,
-with nobody needing to manually revoke it.
+warehouse network in front of it. A **signed URL** is a dated ticket: it
+grants entry to one specific item until a printed expiry time, and
+anyone holding a copy can use it as often as they like until then, so
+keep the expiry short. After that it is worthless, with nobody needing
+to manually revoke it.
 
 ## Deep explanation
 

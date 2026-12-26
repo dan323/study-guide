@@ -60,9 +60,13 @@ flowchart TD
     end
 ```
 
-The critical correction to make explicitly, coming from ECS's task
-model (section 06 chapter 6): a Pod that dies is never resurrected. A
-**new** Pod — a new identity, a new IP — is created to replace it.
+The critical distinction to make explicitly, coming from ECS's task
+model (section 06 chapter 6): a crashed **container** is restarted by the
+kubelet inside the same Pod, with the same IP, subject to the Pod's
+restart policy (repeated crashes show up as `CrashLoopBackOff`). A
+**Pod** that is deleted, evicted or lost with its node is never
+resurrected. If a controller owns it, a **new** Pod — a new identity, a
+new IP — is created to replace it; a bare Pod is simply gone.
 Kubernetes treats Pods as strictly disposable and fungible by design,
 not merely restartable, which is exactly why nothing in the system
 (and nothing you build on top of it) should ever hold a durable
@@ -77,7 +81,8 @@ then repeat, forever. This single loop shape recurs at every layer
 covered below: a ReplicaSet controller ensures the right number of Pod
 replicas exist; a Deployment controller ensures the right ReplicaSet is
 currently live; a Node controller notices a node has stopped reporting
-and reschedules that node's Pods elsewhere.
+and evicts that node's Pods, so that their owning controllers create
+replacements elsewhere.
 
 <a id="fig-reconciliation-loop"></a>
 **Figure 7.1.2: the reconciliation loop — every Kubernetes controller compares desired state to actual state and corrects the gap, continuously**
@@ -95,11 +100,11 @@ That "node has stopped reporting" detection is a direct, concrete
 application of section 01 chapter 10's failure-detection material: a
 node's **kubelet** reports health to the control plane via periodic
 heartbeats, and once those heartbeats are missed past a threshold, the
-control plane treats the node as failed and reschedules its Pods
-elsewhere — the identical undecidable "is it dead or just slow"
-problem section 01 chapter 3 raises in the abstract, resolved here with
-the same timeout-based heuristic section 01 chapter 10 describes
-generically.
+control plane treats the node as failed and, after a grace period,
+evicts its Pods so replacements can be scheduled elsewhere — the
+identical undecidable "is it dead or just slow" problem section 01
+chapter 3 raises in the abstract, resolved here with the same
+timeout-based heuristic section 01 chapter 10 describes generically.
 
 ### ReplicaSets and Deployments: why you almost never create a Pod directly
 
@@ -182,7 +187,8 @@ Three Service types form a ladder from internal-only to externally
 reachable: **ClusterIP** (the default — reachable only from inside the
 cluster), **NodePort** (additionally exposes a static port on every
 node's own IP), and **LoadBalancer** (provisions an actual cloud load
-balancer — an AWS NLB/ALB, via a cloud-specific controller — in front of
+balancer — on AWS an L4 load balancer such as an NLB, via a
+cloud-specific controller; ALBs come from Ingress or Gateway — in front of
 the Service, the mechanism that actually connects a Service to traffic
 arriving from outside the cluster and, typically, the surrounding
 infrastructure covered elsewhere in this handbook).
@@ -213,8 +219,9 @@ model doesn't cover, and the next chapters exist specifically to correct.
 
 ## Common Interview Questions
 
-- Why does Kubernetes replace a dead Pod with a new one instead of
-  restarting it, and what does that imply about how you reference Pods?
+- Why does Kubernetes replace a lost Pod with a new one instead of
+  reviving it (and how does that differ from a container restart), and
+  what does that imply about how you reference Pods?
 - Walk through what a ReplicaSet is responsible for versus what a
   Deployment is responsible for.
 - How does a Deployment implement a rolling update concretely, and what
@@ -242,8 +249,8 @@ model doesn't cover, and the next chapters exist specifically to correct.
 
 ## Common Mistakes
 
-- Assuming a "restarted" Pod is the same Pod, rather than a new Pod
-  with a new identity and IP.
+- Confusing a container restart (same Pod, same IP) with a Pod
+  replacement (a new Pod with a new identity and IP).
 - Editing or deleting individual Pods directly instead of the
   Deployment/ReplicaSet that owns them, fighting the reconciliation
   loop rather than working with it.
@@ -271,8 +278,9 @@ model doesn't cover, and the next chapters exist specifically to correct.
 - Kubernetes is fundamentally declarative: you submit desired state,
   and a continuously running reconciliation loop — not a one-time
   command — is responsible for making reality match it, at every layer.
-- Pods are disposable by design; a dead Pod is replaced by a new one
-  with a new identity, never resurrected in place.
+- Pods are disposable by design; containers may restart inside a Pod,
+  but a lost Pod is replaced (by its controller) with a new identity,
+  never resurrected.
 - A ReplicaSet ensures the right number of Pod replicas exist; a
   Deployment ensures the right ReplicaSet is live, implementing rolling
   updates (and readiness-probe-gated progress) by scaling a new

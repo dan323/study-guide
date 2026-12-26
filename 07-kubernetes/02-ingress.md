@@ -60,11 +60,12 @@ host/path-to-Service routing rules, plus optional TLS configuration
 referencing a Secret holding the certificate. On its own, an Ingress
 object does *nothing* — exactly the same reconciliation-loop pattern
 chapter 1 establishes generically applies here: an **Ingress
-Controller** (nginx-ingress, the AWS Load Balancer Controller, Traefik,
-a cloud provider's own built-in controller) runs inside the cluster,
-watches Ingress objects the same way a ReplicaSet controller watches
-its desired replica count, and programs the actual proxy or cloud load
-balancer to match whatever rules the Ingress objects currently declare.
+Controller** (F5's NGINX Ingress Controller, the AWS Load Balancer
+Controller, Traefik, a cloud provider's own built-in controller) runs
+inside the cluster, watches Ingress objects the same way a ReplicaSet
+controller watches its desired replica count, and programs the actual
+proxy or cloud load balancer to match whatever rules the Ingress objects
+currently declare.
 
 <a id="fig-ingress-controller-reconciliation"></a>
 **Figure 7.2.2: the Ingress object is a declaration; the Ingress Controller reconciles it into an actual running proxy/load balancer configuration**
@@ -93,6 +94,12 @@ covers in the abstract, now expressed as a portable, Kubernetes-native
 specification instead of a hand-written, engine-specific configuration
 file.
 
+An Ingress can only reference backend Services in its own namespace, so
+services spread across teams' namespaces need several Ingress objects.
+Whether those share one load balancer depends on the controller (the AWS
+Load Balancer Controller, for example, needs an IngressGroup to share one
+ALB).
+
 ### TLS termination, centralized
 
 An Ingress can reference a TLS Secret and terminate HTTPS once, at the
@@ -116,13 +123,18 @@ tradeoff worth naming precisely: the base Ingress object is portable
 across any controller or cloud, but relying on a specific controller's
 annotations for advanced behavior reintroduces the exact same
 portability-vs-capability tension section 06 chapter 6 raises for ECS
-vs. EKS, just one layer up — a manifest that leans on nginx-ingress-
-specific annotations for canary routing doesn't move cleanly to a
-cluster running a different Ingress Controller. The ecosystem's
+vs. EKS, just one layer up — a manifest that leans on
+ingress-nginx-specific annotations for canary routing doesn't move
+cleanly to a cluster running a different Ingress Controller. This is no
+longer hypothetical: the community **ingress-nginx** controller (not the
+same project as F5's NGINX Ingress Controller) was retired in March 2026
+and receives no more security fixes. Do not deploy it; migrate existing
+installs to the Gateway API or a maintained controller. The ecosystem's
 successor specification, the **Gateway API**, is designed specifically
-to close this gap with a more expressive, portable, role-oriented model
-— worth knowing exists and where the ecosystem is heading, even though
-Ingress remains the dominant deployed reality today.
+to close this gap with a more expressive, portable, role-oriented model.
+The Ingress API is frozen (still supported, but no new features) and the
+Kubernetes project recommends Gateway for new work, even though Ingress
+remains widely deployed.
 
 ## Tradeoffs
 
@@ -164,8 +176,8 @@ not Ingress.
 - "Your organization is running 40 microservices, each currently
   exposed via its own `LoadBalancer` Service. Propose a consolidation
   plan using Ingress, and identify what has to change for each team."
-- "A manifest using nginx-ingress-specific canary-routing annotations
-  needs to move to a cluster running a different Ingress Controller.
+- "A manifest using canary-routing annotations from the retired
+  ingress-nginx controller needs to move to a different controller.
   Explain exactly what breaks and why."
 - "Design certificate management for an Ingress-fronted cluster with
   frequently added and removed services, without requiring manual

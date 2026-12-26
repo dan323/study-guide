@@ -150,13 +150,21 @@ flowchart TD
     Deny -->|"yes"| Reject["Request denied"]
     Deny -->|"no"| SCP{"Within the org's SCP\nboundary (if any)?"}
     SCP -->|"no"| Reject
-    SCP -->|"yes"| Identity{"Identity-based policy\nallows it?"}
+    SCP -->|"yes"| Account{"Principal and resource\nin the same account?"}
+    Account -->|"yes"| Either{"Identity-based OR\nresource-based policy allows it?"}
+    Either -->|"no"| Reject
+    Either -->|"yes"| Allow["Request allowed"]
+    Account -->|"no"| Identity{"Identity-based policy\nallows it?"}
     Identity -->|"no"| Reject
-    Identity -->|"yes, same account"| Allow["Request allowed"]
-    Identity -->|"yes, cross-account"| ResourcePolicy{"Resource-based policy\nalso allows it?"}
+    Identity -->|"yes"| ResourcePolicy{"Resource-based policy\nalso allows it?"}
     ResourcePolicy -->|"no"| Reject
     ResourcePolicy -->|"yes"| Allow
 ```
+
+The diagram is a simplification in two ways. Permission boundaries and
+session policies can further cap what an identity-based policy grants,
+and a few resource types are stricter even within one account: a role's
+trust policy and a KMS key policy must permit the access themselves.
 
 Two consequences fall directly out of this evaluation order, and both
 show up repeatedly as interview questions and real production
@@ -174,8 +182,9 @@ incidents:
    (or, for assuming a role in another account, that role's trust
    policy) must independently allow that specific external principal.
    Granting only one side is a frequent debugging trap — the request
-   fails with an access-denied error that gives no indication which
-   side is missing the grant.
+   fails with an access-denied error that may not say which side is
+   missing the grant (newer messages often name the policy type, but
+   not every service does).
 
 ### AssumeRole and trust policies: the mechanism behind temporary, cross-account access
 
@@ -280,16 +289,18 @@ above the level of any single hand-written policy:
   (or deliberately) create a role that escalates past what the platform
   team intended.
 - A **Service Control Policy (SCP)**, applied at the AWS Organizations
-  level to an entire account or organizational unit, works the same
-  way but organization-wide: it never grants permissions, it only
-  restricts the maximum permissions available to every principal in
-  every account underneath it — including that account's own root
-  user. An SCP denying `ec2:RunInstances` outside a specific set of
-  approved regions, for example, makes it structurally impossible for
-  any IAM policy in any account under that SCP to grant that action
-  back, closing off an entire category of misconfiguration at the
-  organizational root rather than relying on every individual account
-  to get its own policies right.
+  level to an entire account or organizational unit, works the same way
+  but organization-wide: it never grants permissions, it only restricts
+  the maximum permissions available to principals in the member accounts
+  underneath it, including each member account's root user. It does
+  **not** restrict the organization's management account or
+  service-linked roles, which is why workloads should not run in the
+  management account. An SCP denying `ec2:RunInstances` outside a
+  specific set of approved regions, for example, makes it structurally
+  impossible for any IAM policy in any member account under that SCP to
+  grant that action back, closing off an entire category of
+  misconfiguration at the organizational root rather than relying on
+  every individual account to get its own policies right.
 
 ### Workload identity: instance profiles and IRSA, or why credentials should never live in code
 
@@ -302,7 +313,10 @@ role to anything running on it, with no key ever stored on disk. In
 EKS, **IAM Roles for Service Accounts (IRSA)** does the equivalent at
 the pod level, using a Kubernetes service account's OIDC token to
 assume an IAM role scoped to that specific workload, rather than every
-pod on a node sharing the node's own broader instance role. Either way,
+pod on a node sharing the node's own broader instance role. IRSA alone
+does not close that path: pods can still reach the node role through the
+instance metadata service unless you also restrict their access to it.
+Either way,
 the goal is the same one motivating the role-over-user default above:
 eliminate the class of incident where a credential was checked into a
 git repository, embedded in an AMI, or left in a CI log, by ensuring
@@ -318,7 +332,7 @@ place.
 | Identity-based policy | Grants | Attached to a user/role/group | "What can this principal do" |
 | Resource-based policy | Grants | Attached to a resource | "Who can reach this specific resource," including cross-account/public |
 | Permission boundary | Restricts (caps) | One user or role | Safe self-service role creation without privilege escalation |
-| Service Control Policy | Restricts (caps) | Account or org unit | Organization-wide guardrails no account can override |
+| Service Control Policy | Restricts (caps) | Account or org unit | Organization-wide guardrails no member account can override |
 
 ## When you would NOT hand-write fine-grained policies from scratch
 
@@ -412,9 +426,9 @@ the original broad grant at all.
   wins over any `Allow` — the only mechanism that reliably guarantees
   an action is blocked.
 - Permission boundaries cap what one identity's own policies can grant;
-  Service Control Policies cap what every identity in an account or
-  organizational unit can be granted, organization-wide — neither
-  grants access on its own.
+  Service Control Policies cap what every identity in a member account
+  or organizational unit can be granted (not the management account or
+  service-linked roles) — neither grants access on its own.
 - Least privilege bounds blast radius the same way a bulkhead bounds a
   failing dependency's resource consumption (section 05 chapter 7);
   starting broad to move fast is a reasonable early-stage tradeoff only
