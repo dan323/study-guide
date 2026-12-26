@@ -411,7 +411,7 @@ The platform cannot be its only monitor. Watch it with a small independent serve
 | Stream processor evaluating alerts on arrival | A second query engine and state to keep consistent | Alerts needed within a second or two |
 | Global series counter checked on each write | Latency and a shared point of failure | Exact limits are a contractual requirement and write volume is low |
 
-## Follow-ups
+## Staff-level Follow-ups
 
 - **Alerts within 5 seconds.** A 15 s scrape already exceeds it. Scrape faster for a small critical set and evaluate those rules near the source.
 - **Two regions.** Ingest and alert in each region so a partition does not silence paging. Query across regions and label the result partial when one is missing.
