@@ -8,7 +8,8 @@ events; they need a few numbers, updated every few seconds. A **metric**
 is a measurement aggregated at the source, so what it costs to store is
 driven by the number of distinct series, how often each is sampled, how
 long samples are kept, and how fast series come and go. Request traffic
-raises that only indirectly, for example by bringing new label values,
+raises that only indirectly, for example by bringing new label values or
+by filling more buckets in a native histogram,
 though the CPU spent updating metrics inside the service does grow with
 it. That
 property makes metrics cheap enough to keep for months and fast enough to
@@ -159,8 +160,8 @@ metric nobody looks at or alerts on is cost without value.
 ## Key Takeaways
 
 - Metric storage cost scales with series count, sample rate, retention and
-  churn. Traffic adds to it only through new series; instrumentation CPU
-  does grow with traffic.
+  churn. Traffic adds to it only indirectly, through new series or larger native
+  histogram samples; instrumentation CPU does grow with traffic.
 - Keep labels bounded.
 - Use histograms and aggregate before taking quantiles.
 - Start from RED, USE, and a few business measures.

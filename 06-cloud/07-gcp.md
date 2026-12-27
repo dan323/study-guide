@@ -113,8 +113,8 @@ consistency (linearizable transactions, even across regions) using
 backed by atomic clocks and GPS receivers in Google's data centers,
 letting Spanner assign externally consistent commit timestamps without a
 central timestamp service. It does not remove coordination: writes are
-still replicated with Paxos, transactions spanning several splits use
-two-phase commit, and a commit also waits out the clock uncertainty. Aurora scales a single region's
+still replicated with Paxos, read-write transactions spanning several
+splits use two-phase commit, and a commit also waits out the clock uncertainty. Aurora scales a single region's
 storage layer via quorum replication (section 06 chapter 2); Spanner
 solves a different, harder problem — synchronous, linearizable writes
 across multiple regions — via a different mechanism entirely. Neither

@@ -22,7 +22,8 @@ This chapter assumes chapter 1's vocabulary throughout — if a term like
 ## Intuition
 
 Chapter 1 established that synchronization primitives rely on atomic
-operations and operating-system support, and that the CPU scheduler can
+operations, with operating-system support for those that block and wake
+threads, and that the CPU scheduler can
 interleave threads at any instruction boundary. Java's `synchronized` is
 specified by what it guarantees, mutual exclusion and memory visibility,
 not by how a JVM implements it. What chapter 1 didn't cover is a

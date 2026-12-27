@@ -128,7 +128,8 @@ a genuine, concrete instance of section 01 chapter 5's consistency
 spectrum playing out in a widely-used production system. For its first
 decade-plus, a `GET` of a newly created object was generally
 read-after-write consistent (unless the key had been requested before it
-existed), but overwrites and deletes were only **eventually consistent**: a
+existed, and before 2015 not guaranteed in the US East default region),
+but overwrites and deletes were only **eventually consistent**: a
 `GET` right after one could return the old version. `LIST` was eventually
 consistent too and could omit a just-created object or still show a deleted
 one. No upper bound was guaranteed for either. This

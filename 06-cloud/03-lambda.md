@@ -98,7 +98,7 @@ runtime instance — that goes through two phases: **Init** (download the
 code, start the language runtime, execute any code outside the handler
 function, e.g. module-level imports and singleton setup) and **Invoke**
 (run the handler itself, once per invocation). After a handler returns,
-On default compute, AWS may **freeze** that execution environment rather than tearing it
+on default compute, AWS may **freeze** that execution environment rather than tearing it
 down, and reuse it — still warm, Init already done — for a subsequent
 invocation. Anything cached at module or global scope (a database
 connection pool, a parsed config file) survives across warm
