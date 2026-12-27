@@ -33,29 +33,61 @@ without making the whole library unusable during the move.
 
 ## Deep explanation
 
+### Partitions and replicas
+
+Each partition owns a different subset of the data, and its replicas are
+copies of that subset only. The diagram shows leader-based replication;
+leaderless stores such as Cassandra also keep several copies of each
+partition, with no leader among them (chapter 7).
+
+<a id="fig-partitions-and-replicas"></a>
+**Figure 1.8.1: partitioning splits the data, replication copies each part**
+
+```mermaid
+flowchart TD
+    D["Dataset"] --> A["Partition A leader"]
+    D --> B["Partition B leader"]
+    D --> C["Partition C leader"]
+    A --> A1["Follower of A"]
+    A --> A2["Follower of A"]
+    B --> B1["Follower of B"]
+    B --> B2["Follower of B"]
+    C --> C1["Follower of C"]
+    C --> C2["Follower of C"]
+```
+
+### Data skew and access skew
+
+A partition can be overloaded in two independent ways. With **data skew** it
+holds more records or bytes than the others: far more surnames start with S
+than with X. With **access skew** it receives more reads or writes: one
+celebrity's account draws a large share of all requests. A partitioning
+scheme can balance keys well and still leave requests badly unbalanced.
+
 ### Partitioning strategies
 
 **Range partitioning** assigns contiguous ranges of the key space to each
 partition (e.g., usernames A–F to partition 1, G–M to partition 2, and so
 on). This preserves the ability to do efficient range scans (fetch all
 keys between X and Y from a small number of partitions), which is valuable
-for time-series data and sorted access patterns. Its weakness is uneven
-load: if key access isn't uniformly distributed across the range (which is
-almost always true in practice — timestamps concentrate writes on whatever
-range represents "now," and alphabetic name distributions are famously
-non-uniform), some partitions become hot while others are nearly idle.
+for time-series data and sorted access patterns. Its weakness is both kinds
+of skew: unevenly filled ranges, such as alphabetic names, cause data skew,
+and uneven traffic, such as new timestamps all landing in the range that
+represents "now," causes access skew. Stores that split and move ranges can
+correct much of the first, but not a moving hot end.
 
 **Hash partitioning** applies a hash function to the key and assigns the
 partition based on the hash value (typically `hash(key) mod N` or a range
-over the hash output space). This spreads keys near-uniformly across
-partitions regardless of the natural key distribution, directly solving
-range partitioning's hot-spot problem — at the cost of destroying any
-ability to do efficient range scans, since keys that were adjacent in the
-original key space are now scattered essentially randomly across
-partitions.
+over the hash output space). This spreads distinct keys near-uniformly
+across partitions regardless of their natural distribution, which removes
+hot spots caused by clustered key values but not those caused by heavily
+requested keys. The cost is locality for range scans over the partition key,
+since adjacent values are now scattered across partitions. Range queries on
+other attributes, or on a sort key within one partition, can still be
+efficient if suitable indexes exist.
 
 <a id="fig-range-vs-hash-partitioning"></a>
-**Figure 1.8.1: range partitioning by key vs. hash partitioning by hash(key) mod 3**
+**Figure 1.8.2: range partitioning by key vs. hash partitioning by hash(key) mod 3**
 
 ```mermaid
 flowchart TD
@@ -63,13 +95,13 @@ flowchart TD
         RA["Keys A-F"] --> RP1[Partition 1]
         RB["Keys G-M"] --> RP2[Partition 2]
         RC["Keys N-Z"] --> RP3[Partition 3]
-        RNote["Efficient range scans,<br/>but uneven load if keys<br/>aren't uniformly distributed"]
+        RNote["Efficient range scans,<br/>but prone to data and<br/>access skew"]
     end
     subgraph Hash Partitioning
         HA["hash(key) mod 3 = 0"] --> HP1[Partition 1]
         HB["hash(key) mod 3 = 1"] --> HP2[Partition 2]
         HC["hash(key) mod 3 = 2"] --> HP3[Partition 3]
-        HNote["Even load distribution,<br/>but no efficient range scans"]
+        HNote["Even key distribution,<br/>but no range locality<br/>on the partition key"]
     end
 ```
 
@@ -111,7 +143,7 @@ Both nodes and keys are hashed onto the same circular hash space (a
 clockwise from the key's position on the ring.
 
 <a id="fig-consistent-hashing-ring"></a>
-**Figure 1.8.2: nodes placed on a consistent-hashing ring, keys owned by the next node clockwise**
+**Figure 1.8.3: nodes placed on a consistent-hashing ring, keys owned by the next node clockwise**
 
 ```mermaid
 flowchart TD
@@ -128,9 +160,9 @@ that fall between the previous node (counter-clockwise) and the new node's
 position need to move, from the next node clockwise to the new one —
 everything else on the ring is unaffected. Removing
 a node similarly only affects the keys that were assigned to it, which
-now fall to the next node clockwise. This bounds data movement to roughly
-`1/N` of the dataset per node added or removed, instead of "almost
-everything," which is the entire reason consistent hashing is the standard
+now fall to the next node clockwise. With `N` equal nodes and evenly spread
+positions and keys, adding one moves about `1/(N+1)` of the data and removing
+one moves about `1/N`, instead of "almost everything," which is the entire reason consistent hashing is the standard
 technique underlying distributed caches, distributed hash tables, and
 many distributed databases' partitioning layers.
 
@@ -144,7 +176,7 @@ slices are spread across many other nodes rather than dumping/absorbing
 one large contiguous chunk to/from a single neighbor.
 
 <a id="fig-virtual-nodes-comparison"></a>
-**Figure 1.8.3: uneven arcs without virtual nodes vs. smoothed-out load with them**
+**Figure 1.8.4: uneven arcs without virtual nodes vs. smoothed-out load with them**
 
 ```mermaid
 flowchart LR
@@ -156,6 +188,13 @@ flowchart LR
         BNote["Each physical node owns many<br/>small, scattered arcs — load and<br/>rebalancing cost both smooth out"]
     end
 ```
+
+**Rendezvous (highest-random-weight) hashing** reaches the same goal without
+a ring: hash each key together with each node's ID, and give the key to the
+node with the highest score. Removing a node moves only its keys, and a
+weighted scoring formula handles unequal capacity. The simple form computes a
+score for every node on each lookup, which is fine for tens of nodes and
+less so for thousands.
 
 ### Hot spots beyond key distribution
 
@@ -181,9 +220,11 @@ specific key is simply far hotter than the rest. Mitigations include:
 ### Generating IDs
 
 In a single database, an auto-incrementing column is enough. After
-partitioning, no partition can issue the next number alone without
-colliding with the others, and a central sequence adds a network round trip
-and a dependency to every insert. The ID also usually becomes a key, so its
+partitioning, independent sequences that start at the same value collide, so
+each partition needs a disjoint space of IDs: its own offset and step, a
+partition number inside the ID, or one of the schemes below. A central
+sequence also works, but if called per insert it adds a network round trip
+and a dependency to every write. The ID also usually becomes a key, so its
 shape decides where each write lands.
 
 The common options:
@@ -210,9 +251,11 @@ refuse or switch worker ID when it sees one (chapter 9).
 #### Effect on indexes
 
 A B-tree (section 03 chapter 4) keeps keys sorted. Random keys insert all
-over the tree, so on an index larger than memory many inserts must first
-read a page from disk, and page splits leave pages partly empty.
-Time-ordered keys insert near the right-hand edge, which stays cached. The
+over the tree. Once the index outgrows memory this causes more cache misses
+and random page reads, how many depending on the buffer pool and workload,
+and page splits leave pages partly empty. Time-ordered keys insert near the
+right-hand edge, which stays cached, but at very high insert concurrency
+that edge becomes a point of latch contention. The
 cost is highest where the table itself is stored in primary-key order, as in
 MySQL's InnoDB, where every secondary index entry also carries the primary
 key, so a wide key is paid for repeatedly. LSM trees buffer and sort writes
@@ -232,7 +275,7 @@ time-based ID within it. One user's recent items are then a short range scan
 on one partition. A query across all users still fans out.
 
 <a id="fig-id-placement"></a>
-**Figure 1.8.4: where new writes land depends on what leads the partition key**
+**Figure 1.8.5: where new writes land depends on what leads the partition key**
 
 ```mermaid
 flowchart TD
@@ -276,9 +319,9 @@ not, and there are two standard approaches with a direct tradeoff:
   query on that attribute hits only the relevant index partition(s)
   directly. Reads are cheap (no fan-out), but a single write may now need
   to update an index partition different from the one holding the primary
-  data — usually asynchronously, meaning the secondary index can lag
-  behind the primary data (another instance of the consistency-model
-  tradeoffs from chapter 5, applied to indexing specifically).
+  data. Depending on the implementation this takes synchronous coordination,
+  which slows writes, or asynchronous propagation, which lets the index lag
+  behind the primary data (the consistency tradeoffs of chapter 5).
 
 ### Rebalancing operationally
 
@@ -300,29 +343,31 @@ design discussion.
 
 | Decision | Gains | Costs |
 |---|---|---|
-| Range partitioning | Efficient range scans, simple to reason about | Prone to hot spots if key access isn't uniform |
-| Hash partitioning | Even load distribution regardless of key access pattern | No efficient range scans |
+| Range partitioning | Efficient range scans, simple to reason about | Prone to data skew and access skew |
+| Hash partitioning | Spreads keys evenly, avoiding hot spots from clustered key values | No range locality on the partition key; hot keys remain |
 | Naive `hash mod N` | Simplest to implement | Reshuffles nearly the entire dataset when N changes |
-| Consistent hashing (+ virtual nodes) | Bounded (~1/N) data movement on resharding, smooth load distribution | More complex to implement and reason about than naive modulo |
+| Consistent hashing (+ virtual nodes) | Bounded (~1/N) data movement on resharding, smoother key distribution | More complex to implement and reason about than naive modulo |
 | Random IDs (UUIDv4) | No coordination, writes spread by key | Poor B-tree locality, no order |
 | Time-ordered IDs | B-tree locality, rough creation order | Hot last range if it leads a range partition key; reveals creation time |
 | Local secondary indexes | Cheap writes | Expensive, fan-out reads with tail-latency exposure |
-| Global secondary indexes | Cheap, targeted reads | More complex writes, often async and eventually consistent |
+| Global secondary indexes | Cheap, targeted reads | More complex writes: coordinated, or async and eventually consistent |
 
 ## When you would NOT reach for partitioning
 
 Partitioning adds real complexity: cross-partition queries become harder
 or impossible without fan-out, transactions spanning multiple partitions
-lose the simplicity of a single-node transaction (this is exactly why
-distributed transaction patterns like the saga pattern exist — covered in
-the messaging chapters), and operational surface area (rebalancing,
-hot-spot monitoring, index lag) grows substantially. If your dataset and
-write throughput comfortably fit on a single well-provisioned node with
-room to grow, partitioning is solving a problem you don't have yet, at a
-cost you didn't need to pay yet. The right trigger for partitioning is a
-concrete, measured constraint — data no longer fits on one node, or write
-throughput has hit a ceiling a single leader can't clear — not a default
-architectural posture adopted preemptively.
+lose the simplicity of a single-node transaction and need either
+distributed coordination, such as two-phase commit, or an
+application-level workflow such as a saga (section 02 chapter 5), which
+suits long-running work across services but gives up isolation and true
+rollback, and operational surface area (rebalancing, hot-spot
+monitoring, index lag) grows substantially. If your dataset and write
+throughput comfortably fit on a single well-provisioned node with room
+to grow, partitioning is solving a problem you don't have yet, at a cost
+you didn't need to pay yet. The right trigger for partitioning is a
+concrete, measured constraint — data no longer fits on one node, or
+write throughput has hit a ceiling a single leader can't clear — not a
+default architectural posture adopted preemptively.
 
 ## Common Interview Questions
 
@@ -394,8 +439,8 @@ architectural posture adopted preemptively.
   size, complementing (not replacing) replication, which copies the same
   data for durability and read scaling.
 - Range partitioning preserves efficient range scans but risks hot spots
-  from non-uniform key access; hash partitioning distributes load evenly
-  but loses range-scan efficiency.
+  from data and access skew; hash partitioning spreads keys evenly, not
+  necessarily requests, and loses range locality on the partition key.
 - Naive `hash(key) mod N` partitioning makes resharding catastrophically
   expensive because changing N reshuffles nearly every key's assignment;
   consistent hashing bounds data movement to roughly 1/N per node added or
