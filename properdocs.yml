@@ -151,6 +151,9 @@ theme:
     - content.code.copy
     - content.action.edit
 
+extra_css:
+  - assets/stylesheets/classic.css
+
 markdown_extensions:
   - toc:
       permalink: true
