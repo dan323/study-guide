@@ -173,8 +173,8 @@ flowchart TD
     Note["Neither reader sees V3 - it's uncommitted.<br/>Neither reader blocks on the writer of V3,<br/>and the writer of V3 doesn't block on them."]
 ```
 
-This is precisely the mechanism that lets readers never block writers and
-writers never block readers under MVCC (a property often summarized as
+This is precisely the mechanism that lets ordinary reads and writes of rows
+proceed without blocking each other under MVCC (a property often summarized as
 "readers don't block writers, writers don't block readers," though writers
 can still conflict with *other writers* attempting to modify the same
 row): a reader simply looks at an older, still-preserved version of the

@@ -98,13 +98,15 @@ runtime instance — that goes through two phases: **Init** (download the
 code, start the language runtime, execute any code outside the handler
 function, e.g. module-level imports and singleton setup) and **Invoke**
 (run the handler itself, once per invocation). After a handler returns,
-AWS may **freeze** that execution environment rather than tearing it
+On default compute, AWS may **freeze** that execution environment rather than tearing it
 down, and reuse it — still warm, Init already done — for a subsequent
 invocation. Anything cached at module or global scope (a database
 connection pool, a parsed config file) survives across warm
 invocations, which is precisely why initializing expensive resources
 outside the handler, not inside it, is the standard performance
-practice.
+practice. Lambda Managed Instances behave differently: an environment stays
+active rather than freezing, and handles concurrent invocations, so this
+one-at-a-time, cold-or-warm model describes default compute.
 
 <a id="fig-lambda-cold-vs-warm-start"></a>
 **Figure 6.3.2: a cold start pays for Init before Invoke; a warm start reuses a frozen environment and skips straight to Invoke**
@@ -146,9 +148,10 @@ one-sided win.
 
 ### Concurrency, throttling, and reserved concurrency as a bulkhead
 
-Every simultaneous invocation of a function runs in its own execution
-environment; the number of environments running at once *is* the
-function's concurrency. An AWS account has a regional concurrency
+A function's concurrency is the number of invocations running at once. On
+default compute each of those runs in its own execution environment. On
+Lambda Managed Instances one environment serves several invocations at once,
+so code must be safe for concurrent use of global state and connections. An AWS account has a regional concurrency
 limit shared across every function in it (a soft limit, raisable via
 support request). Because that pool is shared, one function under a
 sudden traffic spike can consume enough of the account-wide limit to

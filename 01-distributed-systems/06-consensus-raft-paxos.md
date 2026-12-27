@@ -211,7 +211,11 @@ protocol run per proposed value: a **prepare/promise** phase where a
 proposer asks acceptors to promise not to accept any proposal numbered
 lower than its own, and an **accept/accepted** phase where the proposer,
 having heard back from a majority, asks those acceptors to actually accept
-a specific value. Reaching consensus on a *single* value this way is
+a specific value. The proposer is not free to pick that value. Each promise
+reports the highest-numbered proposal the acceptor has already accepted, if
+any, and the proposer must use the value of the highest-numbered one among
+those reports. Only if none is reported may it propose its own. This rule
+is what stops a later proposer from overwriting a value already chosen. Reaching consensus on a *single* value this way is
 "single-decree Paxos"; running many instances of this to agree on a
 sequence of values (a log, like Raft's) is "Multi-Paxos" — and this is
 precisely where Paxos's reputation for being hard to implement correctly

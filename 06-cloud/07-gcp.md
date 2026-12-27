@@ -111,9 +111,10 @@ globally-distributed relational database that achieves external
 consistency (linearizable transactions, even across regions) using
 **TrueTime**, an API exposing a bounded clock-uncertainty interval
 backed by atomic clocks and GPS receivers in Google's data centers,
-letting Spanner order transactions correctly across regions without the
-coordination round trips a naive implementation of section 01 chapter
-9's logical clocks would require. Aurora scales a single region's
+letting Spanner assign externally consistent commit timestamps without a
+central timestamp service. It does not remove coordination: writes are
+still replicated with Paxos, transactions spanning several splits use
+two-phase commit, and a commit also waits out the clock uncertainty. Aurora scales a single region's
 storage layer via quorum replication (section 06 chapter 2); Spanner
 solves a different, harder problem — synchronous, linearizable writes
 across multiple regions — via a different mechanism entirely. Neither

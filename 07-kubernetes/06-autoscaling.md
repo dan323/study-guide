@@ -24,8 +24,10 @@ someone is actually left standing.
 Each container declares **requests** (what the scheduler reserves) and
 **limits** (the ceiling). Exceeding a CPU limit throttles the container;
 exceeding a memory limit gets it killed. The scheduler places Pods by
-requests, not by actual usage, and every autoscaler below depends on
-them. A wrong request makes all three layers wrong at once: too high and
+requests, not by actual usage, and every autoscaler below interacts with
+them differently: the HPA measures CPU utilization against them, the Cluster
+Autoscaler uses them to decide whether Pods fit, and the VPA sets them from
+observed usage. A wrong request makes all three layers wrong at once: too high and
 you pay for idle nodes, too low and nodes are overcommitted.
 
 ### Horizontal Pod Autoscaler

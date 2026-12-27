@@ -68,13 +68,14 @@ nodes during a partition. Conflating these two is one of the most common
 vocabulary errors in system design interviews, and correcting it
 unprompted is a strong signal.
 
-**Isolation** — concurrently executing transactions produce a result
-equivalent to *some* serial (one-at-a-time) execution of those same
-transactions — no transaction should observe another transaction's
-partial, uncommitted work. This is the one letter with the most internal
-nuance, because "isolation" is itself a spectrum of named levels (Read
-Uncommitted, Read Committed, Repeatable Read, Serializable), each
-permitting a different, precisely defined set of anomalies — covered in
+**Isolation** — the degree to which concurrent transactions are
+protected from interfering with one another. This is the one letter with
+the most internal nuance, because isolation is a spectrum of named levels
+(Read Uncommitted, Read Committed, Repeatable Read, Serializable), each
+permitting a different set of anomalies. Only Serializable, the strongest,
+guarantees a result equivalent to *some* serial (one-at-a-time) execution
+of the same transactions; weaker levels allow more, and the SQL standard's
+Read Uncommitted even allows reading uncommitted work — covered in
 full in chapter 2 of this section, because the isolation levels are
 substantial enough to deserve their own dedicated treatment rather than a
 one-paragraph summary here.
@@ -96,11 +97,14 @@ replication, but the identical underlying mechanic: pay a latency cost now
 Every one of the four properties has a real runtime cost that compounds
 under concurrency and scale:
 
-- Atomicity and durability require the write-ahead log to be flushed to
-  durable storage before acknowledging a transaction — an I/O operation
+- Durability requires the commit record in the write-ahead log to be
+  flushed to durable storage before the commit is acknowledged — an I/O operation
   that, even on fast storage, is orders of magnitude slower than an
   in-memory operation, and that cost is paid on every committing
-  transaction.
+  transaction. Atomicity relies on the same log, but on recovery discarding
+  unfinished transactions, not on the timing of that flush: PostgreSQL with
+  `synchronous_commit = off` can lose an acknowledged commit in a crash, yet
+  each transaction is still recovered whole or not at all.
 - Isolation, at its stronger levels, requires the database to detect and
   prevent (or roll back and retry) transactions whose concurrent execution
   would produce a result inconsistent with some serial ordering — this
@@ -133,9 +137,11 @@ colleagues, and later popularized by the NoSQL movement) of the guarantees
 systems provide when they deliberately choose availability over strict
 consistency:
 
-- **Basically Available** — the system guarantees availability (in the
-  CAP sense, section 01 chapter 4) even during a partition or failure,
-  rather than refusing to serve requests it can't fully verify.
+- **Basically Available** — the system prefers to keep answering through
+  partial failures, possibly with stale, incomplete or degraded results,
+  rather than refusing requests it can't fully verify. This is a design
+  priority, not CAP's formal availability guarantee: such a system can still
+  be unavailable through overload or the loss of the nodes holding some data.
 - **Soft state** — the system's state may change over time even without
   new input, as replicas asynchronously converge toward agreement (a
   direct consequence of accepting eventual, rather than strong,
@@ -146,12 +152,12 @@ consistency:
   intermediate reads return.
 
 The relationship between BASE and ACID is best understood not as "two
-competing standards" but as **two different points chosen deliberately
-along the same PACELC spectrum** (section 01, chapter 4): ACID sits at the
-strong-consistency, higher-latency end (paying coordination cost to avoid
-ever showing an inconsistent or unconfirmed result), BASE sits at the
-high-availability, lower-latency end (accepting temporary inconsistency to
-never have to refuse a request or pay a coordination round trip). Neither
+competing standards" but as a **design tradeoff**, loosely related to
+PACELC (section 01, chapter 4) without being equivalent to it. Distributed
+systems offering ACID transactions usually pay coordination cost to protect
+them, while BASE designs accept temporary inconsistency to reduce refusals
+and latency. ACID itself says nothing about distribution: a single-node
+ACID database has no cross-node coordination at all. Neither
 is more "correct" in the abstract — the correct choice is a property of
 the specific data and the specific business requirement, exactly as
 established in section 01 chapter 5's discussion of choosing the weakest
@@ -258,9 +264,8 @@ default in either direction.
   (cross-replica recency agreement) — conflating them is a common and
   telling mistake.
 - BASE (basically available, soft state, eventual consistency) describes
-  systems that deliberately favor availability over strong consistency,
-  sitting at the opposite end of the same PACELC spectrum from ACID rather
-  than being a competing, incompatible standard.
+  systems that deliberately favor availability over strong consistency; it
+  is a design philosophy, not a formal guarantee or a competing standard.
 - ACID and BASE are not mutually exclusive within one system — mature
   designs route each specific piece of data to the guarantee level it
   actually needs, rather than picking one guarantee level for the entire

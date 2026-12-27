@@ -56,13 +56,14 @@ Storage attached to an instance comes in two fundamentally different
 forms, and confusing them is a classic, expensive mistake:
 
 <a id="fig-ebs-vs-instance-store"></a>
-**Figure 6.2.1: EBS — network-attached, replicated, and durable independent of instance lifecycle — vs. instance store, ephemeral local disk**
+**Figure 6.2.1: EBS — network-attached and replicated, able to outlive its instance — vs. instance store, ephemeral local disk**
 
 ```mermaid
 flowchart TD
     subgraph "EBS (network-attached block storage)"
         I1["EC2 instance"] -->|"network"| EBS["EBS volume<br/>replicated within its AZ"]
-        EBS -->|"instance stopped/terminated"| Persist["Volume persists,<br/>can reattach elsewhere"]
+        EBS -->|"instance stopped, or terminated with<br/>DeleteOnTermination off"| Persist["Volume persists"]
+        EBS -->|"terminated with<br/>DeleteOnTermination on"| Deleted["Volume is deleted"]
     end
     subgraph "Instance store (local disk)"
         I2["EC2 instance"] --> Local["Physically attached disk<br/>on the same host"]
@@ -71,9 +72,12 @@ flowchart TD
 ```
 
 **EBS** volumes are network-attached block storage, replicated within a
-single Availability Zone by AWS for durability, and they persist
-independent of any one instance's lifecycle — you can detach one from a
-terminated instance and reattach it elsewhere. **Instance store**
+single Availability Zone by AWS for durability. A volume survives an
+instance stop, and you can detach it and attach it to another instance in
+the same zone. Termination depends on the volume's `DeleteOnTermination`
+attribute: by default it is on for the root volume and off for data volumes
+you attach yourself to an existing instance, so check it for volumes
+created at launch. **Instance store**
 volumes are physically local to the host, offering higher and more
 predictable IOPS with no network hop, but the data is gone the moment
 the instance stops or is terminated (not merely rebooted) — it is
@@ -122,10 +126,12 @@ about any replicated store, not just S3's.
 S3's **consistency** model is worth knowing the history of, because it's
 a genuine, concrete instance of section 01 chapter 5's consistency
 spectrum playing out in a widely-used production system. For its first
-decade-plus, S3 provided only **eventual consistency** for overwrite
-and delete operations — a `GET` immediately following a `PUT` to an
-existing key could return the old version, or a `LIST` could omit a
-just-created object, for a window with no upper bound guaranteed. This
+decade-plus, a `GET` of a newly created object was generally
+read-after-write consistent (unless the key had been requested before it
+existed), but overwrites and deletes were only **eventually consistent**: a
+`GET` right after one could return the old version. `LIST` was eventually
+consistent too and could omit a just-created object or still show a deleted
+one. No upper bound was guaranteed for either. This
 was a genuine, well-known production hazard: pipelines that wrote a
 file and immediately tried to read it back had to build their own
 workarounds (a message queue signaling "this key is now ready," rather
@@ -137,10 +143,7 @@ immediately. It's a concrete example of a widely-used distributed
 system moving from the weaker to the stronger end of the same
 consistency spectrum discussed in the abstract in section 01, without
 the tradeoff-free move being possible for every system in every
-setting — S3 could afford it because object storage's write pattern
-(whole-object replace, not fine-grained concurrent mutation) admits
-strong consistency without the coordination cost a system like Aurora's
-storage layer, discussed below, still has to pay explicitly.
+setting.
 
 Objects are placed into **storage classes** trading retrieval latency
 and per-request retrieval cost against per-GB storage cost, and
@@ -268,7 +271,7 @@ points:
 
 | Decision | Gains | Costs |
 |---|---|---|
-| EBS over instance store | Durable independent of instance lifecycle, reattachable | Network-hop latency, higher cost per IOPS than local disk |
+| EBS over instance store | Survives instance stop (and termination if set to), reattachable | Network-hop latency, higher cost per IOPS than local disk |
 | Instance store over EBS | Highest, most predictable local IOPS | Data lost on stop/terminate; only fits reconstructable/disposable data |
 | S3 Standard over IA/Glacier | Immediate, cheap-per-request access | Highest per-GB storage cost |
 | Glacier tiers over Standard | Lowest storage cost for cold data | Minutes-to-hours retrieval latency, unsuitable for active workloads |
@@ -351,15 +354,15 @@ genuinely has, not unconditionally the most sophisticated one available.
   read replica.
 - Describes Aurora only in marketing terms ("faster," "cloud-native")
   without any structural explanation of its storage layer.
-- Cannot explain why instance store data is lost on stop/terminate but
+- Cannot explain why instance store data is lost on stop/terminate, or when
   EBS data persists.
 - Proposes Aurora or Multi-AZ unconditionally, without connecting the
   choice to an actual availability or read-scaling requirement.
 
 ## Key Takeaways
 
-- EBS is durable, network-attached, and independent of instance
-  lifecycle; instance store is fast, local, and ephemeral — the choice
+- EBS is durable, network-attached, and can outlive its instance (subject
+  to `DeleteOnTermination`); instance store is fast, local, and ephemeral — the choice
   is a durability-vs-latency tradeoff, not a default.
 - S3 separates durability (data is never lost, ~11 nines) from
   availability (a request succeeds right now; designed for 99.99% on

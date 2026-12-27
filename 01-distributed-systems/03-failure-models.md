@@ -68,7 +68,7 @@ that covers all the others.
 
 ```mermaid
 flowchart TD
-    A["Crash-stop<br/>(fail-stop)"] --> B["Crash-recovery"]
+    A["Crash-stop"] --> B["Crash-recovery"]
     B --> C["Omission<br/>(send/receive omission)"]
     C --> D["Timing<br/>(performance failures)"]
     D --> E["Byzantine<br/>(arbitrary/malicious)"]
@@ -78,7 +78,8 @@ flowchart TD
 
 **Crash-stop**: a node fails by halting, and once halted, never performs
 another action, ever. It doesn't restart, doesn't send corrupted messages,
-doesn't do anything — it just silently stops. This is the simplest model
+doesn't do anything — it just silently stops. (The related term
+*fail-stop* usually adds that others can reliably detect the halt.) This is the simplest model
 and the one most textbook consensus proofs start with, but it's also
 unrealistic: real machines reboot, real processes get restarted by an
 orchestrator like Kubernetes, and "permanently gone" is rarely actually
