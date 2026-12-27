@@ -169,11 +169,11 @@ sequenceDiagram
         L->>F2: AppendEntries(x = 5)
     end
     F1-->>L: ack
-    F2-->>L: ack
     Note over L: Majority (leader + F1) has the entry.<br/>Entry is now committed.
     L->>L: apply to state machine
     L-->>C: success
-    Note over L,F2: F2's ack is not required for commit<br/>(2 of 3 is already a majority) —<br/>but F2 will catch up on the next heartbeat.
+    F2-->>L: ack (later)
+    Note over L,F2: The commit did not wait for F2<br/>(2 of 3 is already a majority).
 ```
 
 The "current term" qualifier is a safety rule, not a detail. An entry left
@@ -184,13 +184,26 @@ entry from the current term that follows them commits — which is why a new
 leader appends a no-op entry as soon as it is elected.
 
 Why a majority, specifically? Because any two majorities of the same set
-of nodes must overlap by at least one node. That overlap guarantees that
-any future leader (who must also win a majority of votes, including from
-at least one node that has the previously committed entry) will discover
-that committed entry during the election's log-comparison check, and
-therefore cannot become leader while somehow "forgetting" already-committed
-data. This overlap property — not any single node's memory — is what makes
-committed entries durable even across leader changes.
+of nodes must overlap by at least one node, so any candidate that wins an
+election has a vote from some node that stored each committed entry.
+
+Overlap alone is not the whole argument. It puts the entry on a voter, not on
+the candidate. Raft's **Leader Completeness** property, that every later
+leader holds every committed entry, also needs the voting rule. Suppose an
+entry was committed in term T, and take the first later leader that lacks
+it. Some voter for that leader had stored the entry, and it voted only
+because the candidate's log was at least as up-to-date as its own, comparing
+last terms first and then lengths.
+
+- If the last terms are equal, the candidate's log is at least as long, so
+  log matching (below) means it contains everything the voter has.
+- If the candidate's last term is higher, its last entry came from a leader
+  elected after term T. That leader held the committed entry, by our choice
+  of the first leader without it, so by log matching the candidate does too.
+
+Either way the candidate has the entry, a contradiction. Majority overlap,
+the voting restriction, log matching and the current-term commit rule
+together make committed entries survive leader changes.
 
 **Log matching and safety.** Raft's log-matching guarantee — enforced by
 requiring `AppendEntries` to include the term and index of the immediately
@@ -281,19 +294,27 @@ flowchart TD
 
 ### What consensus costs, and why you don't reach for it everywhere
 
-Every write that must be replicated via consensus pays at least one
-network round trip to a majority of nodes before it can be acknowledged —
-directly incurring PACELC's EL cost. This is why consensus protocols are
-used for a relatively small, critical slice of a system's data — leader
-election itself, cluster membership, configuration, distributed locks — and
-not for high-volume application data, which is instead handled by
-replication strategies (chapter 7) that make different tradeoffs. Using
-Raft/Paxos-style consensus to agree on every row of a high-throughput
-application table would be a severe, usually unnecessary, performance
-mistake — this is a very common "sounds impressive but is the wrong tool"
-answer to watch for in interviews, and pushing back on it (rather than
-reaching for consensus reflexively whenever "distributed" and "agree" are
-in the same sentence) is itself a Staff-level signal.
+A write replicated by consensus is acknowledged only after a majority has
+durably stored it, so its latency includes a round trip to the fastest
+majority and the disk flushes on the way: PACELC's EC side. That is a cost
+per write in latency, not necessarily one network exchange per write.
+**Batching** puts many entries in one `AppendEntries` and one disk flush, and
+**pipelining** sends the next batch without waiting for the previous one to
+be acknowledged.
+
+The other limit is that one group orders everything through one leader, and
+adding replicas does not raise write throughput. **Sharding** does: split the
+data into many independent consensus groups and spread their leaders across
+machines, as Spanner does with Paxos and CockroachDB and TiKV do with Raft.
+Consensus is therefore used for high-volume application data too. The price
+is that operations spanning groups need a further protocol, such as two-phase
+commit.
+
+So judge it against the workload. It earns its cost when losing an
+acknowledged write or serving divergent copies is unacceptable. When writes
+can be merged or some loss is tolerable, and latency matters more, as with
+activity counters or presence, a weaker replication scheme (chapter 7) is
+cheaper, especially across regions, where a majority round trip is slow.
 
 ## Tradeoffs
 
@@ -302,22 +323,19 @@ in the same sentence) is itself a Staff-level signal.
 | Leader model | Explicit, stable leader; only leader proposes | No inherent stable leader in the base protocol; production systems bolt one on |
 | Understandability | Designed explicitly for this; leader election, replication, membership change specified together | Notoriously difficult to implement correctly from the paper alone |
 | Membership changes | Specified as part of the core protocol (joint consensus) | Left to each implementation to design |
-| Performance (steady state) | Comparable — both need a majority round trip per committed entry | Comparable |
+| Performance (steady state) | Comparable — both wait for a majority before committing, and both can batch and pipeline | Comparable |
 | Adoption | etcd, Consul, and most newer systems | Historically Chubby, many older Google infrastructure systems; ZooKeeper uses Zab, a related but distinct protocol |
 
 ## When you would NOT reach for consensus
 
-Don't reach for a consensus protocol to replicate high-volume application
-data — the per-write majority round trip is too costly at scale, and
-weaker replication models (chapter 7) with well-defined conflict resolution
-are usually the right tool. Do reach for consensus for small, critical,
-low-volume data where correctness under concurrent modification matters
-more than raw throughput: who is the current leader, what is the current
-cluster membership, what is the current value of a piece of shared
-configuration, who currently holds a distributed lock. This is precisely
-why systems like etcd/ZooKeeper are used as *coordination* services
-sitting alongside a much higher-throughput data plane, rather than as the
-data plane itself.
+Don't pay for consensus when the data does not need a single agreed order:
+writes that merge without conflict, data that can be rebuilt, or workloads
+that would rather accept a write than wait for a majority. Chapter 7's weaker
+replication models fit these. Coordination data, such as the current leader,
+cluster membership, configuration and locks, is the clearest case for
+consensus, and etcd or ZooKeeper serve it as a separate service beside the
+data plane. Don't push a high-volume data plane through that one group; if
+the data itself needs consensus, use a store that shards it into many groups.
 
 ## Common Interview Questions
 
@@ -343,8 +361,8 @@ data plane itself.
   entry is on a majority, and any election-winning majority must overlap
   with it.)
 - "Your team wants to use a Raft-backed store to replicate every write in a
-  high-throughput order-processing pipeline. What's your pushback, and what
-  would you propose instead?"
+  high-throughput order-processing pipeline, through a single group. What
+  limits it, and how would you decide what to do?"
 - "A 5-node Raft cluster experiences a network partition splitting it 3-2.
   What happens on each side, and why?" (Expected: majority side elects a
   leader and keeps operating; minority side cannot elect a leader or commit
@@ -358,8 +376,9 @@ data plane itself.
   replication and the majority-commit rule that provides durability.
 - Believing a leader alone, without majority acknowledgment, is sufficient
   to consider a write durable.
-- Reaching for full consensus to replicate high-volume application data
-  instead of a cheaper replication scheme.
+- Putting all writes through one consensus group and expecting added replicas
+  to raise throughput.
+- Choosing or rejecting consensus without asking what the workload needs.
 - Treating Paxos and Raft as solving different problems rather than the
   same problem with different structural choices.
 - Forgetting that consensus protocols only guarantee termination under
@@ -372,8 +391,8 @@ data plane itself.
   is required to commit an entry.
 - Cannot walk through a concrete failure scenario (leader crash mid-write,
   partition) and its outcome.
-- Proposes using consensus protocols for every piece of replicated data
-  regardless of volume or criticality.
+- Proposes consensus for all replicated data, or rules it out for all
+  high-volume data, without weighing the workload.
 - Unable to connect Raft/Paxos back to the FLP impossibility result from
   chapter 3 when asked why consensus is fundamentally hard.
 
@@ -394,7 +413,6 @@ data plane itself.
   protocol and no inherent stable leader in its base form, which is more
   flexible in theory but has historically made correct, complete
   implementations harder to build than Raft's more opinionated design.
-- Consensus is expensive (a majority round trip per committed write) and
-  is the right tool for small, critical, low-volume coordination data
-  (leadership, membership, configuration, locks) — not for high-throughput
-  application data replication.
+- A consensus write waits for a majority. Batching and pipelining raise
+  throughput, and sharding into many groups scales it; whether the cost is
+  worth paying depends on the workload.

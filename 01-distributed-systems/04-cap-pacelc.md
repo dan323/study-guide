@@ -118,7 +118,8 @@ CAP only describes system behavior **during a partition**. It says
 nothing about the vastly more common case: the network is fine, no
 partition is happening, and yet the system *still* has to make a tradeoff,
 this time between latency and consistency. Daniel Abadi proposed PACELC
-(2010) precisely to name this second, always-present tradeoff:
+(2010) to name this second tradeoff, which arises in systems that replicate
+data:
 
 ```
 if Partition:
@@ -142,18 +143,17 @@ replica milliseconds later might return stale data.
 
 ```mermaid
 flowchart TD
-    Op["Every operation, every single time,<br/>partition or not"] --> Tradeoff{"Latency vs. Consistency"}
+    Op["Operation on replicated data,<br/>no partition"] --> Tradeoff{"Latency vs. Consistency"}
     Tradeoff -->|"Wait for quorum/all replicas<br/>before acknowledging"| StrongC["Strong consistency,<br/>higher latency"]
     Tradeoff -->|"Acknowledge after local write,<br/>replicate asynchronously"| LowL["Low latency,<br/>eventual consistency"]
 ```
 
-This is the far more consequential tradeoff in day-to-day system design,
-because partitions are rare (hopefully — minutes per year for a
-well-run multi-region deployment) while every single request incurs the
-latency/consistency tradeoff, all the time. A Staff Engineer designing a
-new service spends far more of their tradeoff-reasoning budget on ELC than
-on CAP, precisely because ELC is the tradeoff you're making on every
-request, not just during rare partition windows.
+In day-to-day design this is often the more consequential tradeoff: a
+partition is an exceptional event, while the replication choice shapes
+latency and freshness in normal operation too. It does not cost the same on
+every request. An operation that needs no coordination, such as a read that
+may be stale, pays little, and data kept in a single copy has no replicas to
+disagree.
 
 ### Classifying real systems under PACELC
 
@@ -234,8 +234,8 @@ violated."
 - "Your team wants to add synchronous cross-region replication to reduce
   the chance of data loss. What does this cost on the latency side, and how
   would you quantify whether it's worth it?"
-- "Explain why partitions are rare but the latency/consistency tradeoff is
-  constant, and why that changes where you spend your design effort."
+- "Explain why the latency/consistency tradeoff applies to replicated data
+  even without a partition, and which of your operations actually pay it."
 
 ## Common Mistakes
 
@@ -269,9 +269,9 @@ violated."
 - Partition tolerance isn't a choice for a genuinely distributed system —
   it's a fact of operating over an unreliable network — so the real
   decision is CP vs. AP, and only during partitions.
-- PACELC covers the more common case: even absent a partition, a system
-  trades latency against consistency on every operation, because achieving
-  strong consistency requires waiting on other nodes.
+- PACELC covers the more common case: even absent a partition, a system that
+  replicates data trades latency against consistency, because stronger
+  guarantees require coordination between nodes.
 - CAP's "Consistency" (linearizability, a cross-node recency guarantee) is
   a different and stricter concept than ACID's "Consistency"
   (application-level invariants) — conflating them is a common and
