@@ -278,7 +278,9 @@ database and gain nothing from an LSM tree's write-optimized tradeoffs.
 - The deciding factor for choosing between them is the workload's actual
   read/write balance: LSM trees for write-heavy ingestion workloads,
   B-trees for read-heavy or balanced workloads needing predictable read
-  latency and simpler operations.
+  latency and simpler operations. These are rules of thumb: neither is
+  better for every workload, and tuning and compaction strategy can move
+  the answer, so measure.
 - This distinction, not a vague "NoSQL vs. SQL" framing, is the mechanical
   reason systems like Cassandra outperform traditional relational
   databases specifically on write throughput, and underperform them on

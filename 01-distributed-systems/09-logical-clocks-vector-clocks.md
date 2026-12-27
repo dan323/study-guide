@@ -40,9 +40,10 @@ everything to do with causal order.
 A wall clock (also called a "physical clock") measures real elapsed time,
 typically synchronized across machines via NTP (Network Time Protocol).
 Even with NTP running correctly, clocks across different machines are
-never in perfect agreement — NTP synchronization typically achieves
-accuracy on the order of single-digit to double-digit milliseconds over
-the public internet, and clocks continuously drift between
+never in perfect agreement. Over the public internet, errors from a few
+to tens of milliseconds are a rough order of magnitude, not a guarantee:
+asymmetric or congested paths, a poor time source or a stopped NTP daemon
+can make them far larger. Clocks also continuously drift between
 synchronizations due to imperfect oscillator hardware. Two events on two
 different machines separated by less time than the clock skew between
 those machines can have their timestamps compared in the *wrong order* —

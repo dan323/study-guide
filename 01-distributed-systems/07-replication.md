@@ -36,7 +36,11 @@ One replica is designated the leader; all writes go through it. The leader
 appends each write to a **replication log** and streams that log to
 follower replicas, which apply the writes in the same order. Reads can be
 served from the leader (freshest) or from followers (cheaper, but
-potentially stale, per chapter 5's read-your-writes discussion).
+potentially stale, per chapter 5's read-your-writes discussion). A leader
+read is not automatically linearizable: a leader cut off from the majority
+may not know it has been replaced, and will serve stale data. It has to
+confirm it is still leader before answering (Raft's ReadIndex), or hold a
+time-bounded lease that relies on bounded clock drift.
 
 <a id="fig-single-leader-topology"></a>
 **Figure 1.7.1: single-leader topology with writes through the leader, reads from followers**

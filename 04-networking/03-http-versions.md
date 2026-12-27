@@ -133,7 +133,9 @@ network path), but in-order delivery is scoped **per-stream** (and flow
 control applies to each stream as well as to the connection): a lost
 packet only stalls the streams whose data it carried, while other streams
 on the same QUIC connection continue delivering data, although the loss
-still shrinks the congestion window they all share.
+still shrinks the congestion window they all share. Other blocking remains:
+a stream still waits for its own lost data, and header compression (QPACK)
+can make one stream wait for table updates carried on another.
 
 <a id="fig-http2-vs-http3-hol-blocking"></a>
 **Figure 4.3.2: a lost TCP segment blocking all HTTP/2 streams versus QUIC isolating loss per stream**

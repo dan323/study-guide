@@ -68,7 +68,10 @@ return its new value" or "add this member to the sorted set and re-rank"
 happen without any client-side read-modify-write race — a direct,
 practical way to sidestep section 01 chapter 1's lost-update problem
 entirely, by pushing the read-modify-write into a single atomic
-server-side operation instead of coordinating it from the client.
+server-side operation instead of coordinating it from the client. Atomic
+here means no other command runs in the middle. It does not mean durable,
+and it is not a database transaction: `MULTI`/`EXEC` groups commands but
+does not roll back those that succeeded if another fails.
 
 ### Single-threaded execution and why it's not a weakness
 

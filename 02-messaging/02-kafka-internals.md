@@ -50,7 +50,10 @@ flowchart TD
 
 A producer decides which partition a given message goes to, typically by
 hashing a **partition key** (e.g., an order ID or a customer ID) —
-`partition = hash(key) mod num_partitions`, directly reusing section 01's
+conceptually `partition = hash(key) mod num_partitions` (the Java client
+hashes the serialized key with murmur2; records without a key are instead
+batched onto one "sticky" partition at a time, and other client libraries
+may default to a different hash), directly reusing section 01's
 hash-partitioning mechanics, including the same hot-spot risks if the key
 distribution is skewed (chapter 8 of section 01), and the same resharding
 cost problem if the partition count changes later (Kafka does not use
@@ -59,7 +62,8 @@ changes the modulo result for most keys, which is why partition count is
 typically chosen conservatively upfront and increased rarely, and why
 doing so requires careful handling to avoid breaking the "same key always
 lands in the same partition" assumption downstream consumers may depend
-on).
+on). Changing the partitioner, or moving to a client with a different
+default hash, breaks the same assumption even if the count stays the same.
 
 Choosing a good partition key is the single most consequential design
 decision when using Kafka, because it determines both **parallelism**

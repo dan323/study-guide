@@ -79,7 +79,9 @@ consistency within an otherwise AP-leaning system. The guarantee has
 limits: it covers successfully acknowledged writes, assumes a stable
 replica set, and defines "most recent" by write timestamps (so clock skew
 matters); and `LOCAL_QUORUM` quorums in different datacenters need not
-overlap. Choosing `ONE` for
+overlap. Even within those limits it is not linearizability; for
+compare-and-set behavior Cassandra has lightweight transactions, built on
+Paxos, at a higher latency cost. Choosing `ONE` for
 both sacrifices that guarantee in exchange for the lowest possible
 latency and the highest availability (a request only needs a single
 reachable replica to succeed). This is precisely why "is Cassandra CP or

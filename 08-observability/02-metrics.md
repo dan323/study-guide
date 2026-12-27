@@ -5,8 +5,10 @@
 A service handling 20,000 requests a second produces 1.7 billion log
 events a day. To answer "is it healthy right now?" nobody needs those
 events; they need a few numbers, updated every few seconds. A **metric**
-is a measurement aggregated at the source, so its cost depends on how
-many distinct series exist and not on how much traffic there is. That
+is a measurement aggregated at the source, so its cost is driven by the
+number of distinct series, how often each is sampled, how long samples are
+kept, and how fast series come and go. Request traffic raises it only
+indirectly, for example when new traffic brings new label values. That
 property makes metrics cheap enough to keep for months and fast enough to
 alert on, and it is also their limit: detail discarded at the source
 cannot be recovered.
@@ -154,7 +156,8 @@ metric nobody looks at or alerts on is cost without value.
 
 ## Key Takeaways
 
-- Metric cost scales with series count, not traffic.
+- Metric cost scales with series count, sample rate, retention and churn.
+  Traffic affects it only when it adds series or instrumentation.
 - Keep labels bounded.
 - Use histograms and aggregate before taking quantiles.
 - Start from RED, USE, and a few business measures.
