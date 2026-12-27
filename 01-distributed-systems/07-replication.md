@@ -2,10 +2,9 @@
 
 ## Motivation
 
-Chapter 6 covered consensus as the expensive, strong-consistency mechanism
-you reach for when you have a small amount of critical coordination data.
-But the overwhelming majority of data in a real system — user records,
-orders, events, documents — is replicated using cheaper mechanisms that
+Chapter 6 covered consensus: how a group agrees on one ordered log, at the
+price of waiting for a majority. Much of the data in a real system, such as
+user records, orders, events and documents, is replicated by mechanisms that
 make different tradeoffs. This chapter is about *why* you replicate data at
 all, the three structural approaches to doing it (single-leader,
 multi-leader, leaderless), and the very specific new class of bugs each

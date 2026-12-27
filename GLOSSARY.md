@@ -79,8 +79,8 @@ the "why".
   between consistency and availability; partition tolerance is not
   optional for a genuinely distributed system. See
   [CAP Theorem and PACELC](01-distributed-systems/04-cap-pacelc.md).
-- **PACELC** — extends CAP: absent a partition, a system still trades
-  latency against consistency on every operation. See
+- **PACELC** — extends CAP: absent a partition, a system that
+  replicates data still trades latency against consistency. See
   [CAP Theorem and PACELC](01-distributed-systems/04-cap-pacelc.md).
 - **Linearizability** — the strongest consistency model: the system
   behaves as if there were a single copy of the data, with operations
