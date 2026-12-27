@@ -59,18 +59,19 @@ execution. The OS kernel maintains a process control block (PCB) per
 process — memory map, open file table, signal handlers, scheduling state
 (running, ready, blocked), and CPU register snapshot when not running.
 
-Two processes cannot read or write each other's memory directly. If process
-A wants to give data to process B, it has to go through the kernel via an
-explicit inter-process communication (IPC) mechanism:
+By default, a process cannot read or write another's memory. If process A
+wants to give data to process B, it needs an explicit inter-process
+communication (IPC) mechanism. Some, such as pipes and sockets, pass every
+message through the kernel. Shared memory involves the kernel to set up the
+mapping, after which both processes read and write the pages directly:
 
 - **Pipes** — a unidirectional byte stream, typically parent-to-child.
 - **Unix domain sockets** — bidirectional, can pass file descriptors between
   processes on the same host.
 - **Shared memory segments** — the OS maps the same physical page into both
-  processes' virtual address spaces. This is the *one* exception to "no
-  shared memory across processes," and it is opt-in and explicit
-  (`shmget`/`mmap` with `MAP_SHARED`, for example) — it does not come for
-  free the way it does between threads.
+  processes' virtual address spaces. It is opt-in (`shmget`, or `mmap` with
+  `MAP_SHARED`, for example), unlike sharing between threads, and the
+  processes must still synchronize their access.
 - **Message queues / sockets over loopback or the network** — the general
   case, and the one that generalizes to distributed systems.
 
@@ -95,12 +96,14 @@ belongs to the same process as another — it schedules threads (or in Linux's
 case, "tasks," since Linux doesn't distinguish processes and threads at the
 kernel scheduling level — a thread is just a task that shares a memory
 descriptor with other tasks) onto CPU cores according to a scheduling policy
-(commonly variants of Completely Fair Scheduler on Linux). At any instant on
+(for ordinary tasks on Linux, the fair scheduler: CFS in older kernels,
+EEVDF since 6.6). At any instant on
 a machine with fewer cores than runnable threads, the scheduler is
 time-slicing: giving each thread a small quantum of CPU time before
-preempting it and running another. This preemption can happen *at any
-instruction boundary the scheduler chooses* — which is the root cause of
-race conditions: you cannot assume that a sequence of operations you wrote
+preempting it and running another. A thread can be preempted between any two
+instructions when the OS regains control of the CPU, for example on a timer
+interrupt, and on several cores threads also run truly in parallel. This is
+the root of race conditions: you cannot assume that a sequence of operations you wrote
 consecutively in source code will execute back-to-back without another
 thread interleaving in between.
 
@@ -154,8 +157,8 @@ public class RaceConditionDemo {
         t1.join();
         t2.join();
 
-        // Expected 200_000. The actual printed value varies between runs
-        // and is almost always less - some increments were silently lost.
+        // Intended 200_000. The actual value is nondeterministic and may be
+        // lower, because concurrent increments can overwrite one another.
         System.out.println(counter);
     }
 }
@@ -183,8 +186,8 @@ sequenceDiagram
 ```
 
 Both threads believed they were incrementing from a fresh read, and one
-increment is silently lost. This is called a **lost update**, and it is the
-single most common concurrency bug in production systems — usually hiding
+increment is silently lost. This is called a **lost update**, a very common
+concurrency bug in production systems — usually hiding
 behind an innocuous-looking `count += 1`, `balance -= amount`, or
 "read-modify-write" pattern against a cache or database row without an
 atomic operation or lock.
@@ -557,7 +560,9 @@ The standard prevention technique is **lock ordering**: establish a global
 total order over all locks (e.g., by memory address, or by a fixed
 application-level ranking) and require every thread to acquire locks in that
 order. If both threads always acquire `lock_a` before `lock_b`, the cyclic
-wait can never form. This exact idea reappears in distributed systems as
+wait can never form. The guarantee covers only the ordered locks, and only if
+every code path follows the order; a deadlock through message queues, thread
+pool exhaustion or an unranked lock is still possible. This exact idea reappears in distributed systems as
 deadlock avoidance in distributed transaction managers, and as the reason
 two-phase locking protocols in databases need a fixed lock acquisition
 order or a wait-die/wound-wait scheme to avoid cross-transaction deadlocks.
@@ -575,15 +580,19 @@ a cache expires and every request handler retries the origin at the same
 instant).
 
 **Starvation**: the system as a whole is making progress, but one specific
-thread never gets scheduled or never wins a lock, indefinitely — often
-because a naive lock implementation favors newly-arriving threads over ones
-that have been waiting longest (an unfair lock), or because a
-higher-priority thread perpetually preempts a lower-priority one (priority
-inversion, the same bug class that caused the Mars Pathfinder's
-watchdog resets in 1997: a low-priority task held a mutex needed by a
-high-priority task, and medium-priority tasks kept preempting the
-low-priority one, so the high-priority task starved). Fair locks (FIFO wait
-queues) and priority inheritance protocols are the respective fixes.
+thread waits indefinitely because it never gets scheduled or never wins a
+lock. A lock that lets newly arriving threads overtake waiting ones (an
+unfair lock) can do this, and a fair lock, such as one with a FIFO wait
+queue, prevents that case at some cost in throughput. CPU starvation is a
+scheduling problem, addressed by the scheduler's fairness or by raising the
+priority of long-waiting threads (aging).
+
+**Priority inversion** is a related problem with its own fix: a high-priority
+thread waits for a lock held by a low-priority one, which medium-priority
+threads keep preempting. This caused the Mars Pathfinder's watchdog resets in
+1997. **Priority inheritance** temporarily gives the lock holder the waiter's
+priority so it can finish and release. It does not prevent starvation in
+general.
 
 ### Staff Engineer perspective: why this matters beyond a single process
 
@@ -761,8 +770,8 @@ is a textbook lock-contention signature) before it becomes an incident.
   woken, on the operating system. They differ in the concurrency policy and
   ownership rules they enforce.
 - Deadlock, livelock, and starvation are distinct failure modes with
-  distinct causes and distinct fixes (lock ordering, jittered backoff, and
-  fair scheduling / priority inheritance, respectively) — and all three
+  distinct causes and distinct fixes (for example lock ordering, jittered
+  backoff, and fairness policies, respectively) — and all three
   reappear, in a harder form, once you cross a network boundary.
 - The core reason distributed systems need an entirely new toolkit
   (consensus, quorums, vector clocks, idempotency) is that the network
