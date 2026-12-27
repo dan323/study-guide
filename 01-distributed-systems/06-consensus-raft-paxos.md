@@ -242,8 +242,9 @@ two majority subsets of a set of N nodes intersect in at least one node.**
 This generalizes beyond "exactly a majority" — a system can require any
 read quorum R and write quorum W such that R + W > N, and get the same
 overlap guarantee (any read quorum is guaranteed to intersect any write
-quorum in at least one node, so a read reaches at least one replica that
-acknowledged the latest successful write). Overlap is all it gives you.
+quorum in at least one node). With a fixed set of replicas, a read therefore
+reaches at least one replica that acknowledged the latest successful write,
+that is, the latest to collect W acknowledgements. Overlap is all it gives you.
 The system still needs versions to tell which reply is newest, the
 guarantee is lost with sloppy quorums, and concurrent or partially failed
 writes mean it is not linearizability on its own. This is the mechanism leaderless
