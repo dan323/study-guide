@@ -178,6 +178,85 @@ specific key is simply far hotter than the rest. Mitigations include:
   caching strategies, rather than assuming uniform hashing alone will
   handle every workload's actual access skew.
 
+### Generating IDs
+
+In a single database, an auto-incrementing column is enough. After
+partitioning, no partition can issue the next number alone without
+colliding with the others, and a central sequence adds a network round trip
+and a dependency to every insert. The ID also usually becomes a key, so its
+shape decides where each write lands.
+
+The common options:
+
+- **Allocated ranges.** A central service hands each node a block, say
+  1,000 numbers, which the node uses up locally. IDs are unique and compact,
+  but gaps are normal and numeric order is not creation order.
+- **UUIDv4.** 122 random bits, generated anywhere with no coordination, with
+  a collision probability small enough to ignore given a good random source.
+  It takes 128 bits and carries no order.
+- **UUIDv7** (RFC 9562). Starts with a 48-bit Unix timestamp in
+  milliseconds; apart from the version and variant bits, the rest is random
+  or an optional counter. It needs no coordination and sorts roughly by
+  creation time. ULID follows the same idea.
+- **Snowflake-style.** A 64-bit integer, classically one unused sign bit, 41
+  bits of milliseconds since a chosen epoch (about 69 years), 10 bits of
+  worker ID and 12 bits of sequence (4,096 IDs per worker per millisecond).
+
+Snowflake's compactness has a price. Two live workers must never share a
+worker ID, so assigning them needs coordination, such as a lease (chapter
+6). A clock stepping backwards can repeat IDs, so a generator has to wait,
+refuse or switch worker ID when it sees one (chapter 9).
+
+#### Effect on indexes
+
+A B-tree (section 03 chapter 4) keeps keys sorted. Random keys insert all
+over the tree, so on an index larger than memory many inserts must first
+read a page from disk, and page splits leave pages partly empty.
+Time-ordered keys insert near the right-hand edge, which stays cached. The
+cost is highest where the table itself is stored in primary-key order, as in
+MySQL's InnoDB, where every secondary index entry also carries the primary
+key, so a wide key is paid for repeatedly. LSM trees buffer and sort writes
+in memory, so insertion order matters much less to them.
+
+#### Effect on partitions
+
+The property that helps one B-tree hurts a range-partitioned cluster. If the
+partition key starts with a timestamp, every new row belongs to the last
+range, and one node takes all the inserts while the others idle. Adding
+nodes does not help. Hashing the ID spreads the writes, but then a query for
+"the latest rows" must ask every partition.
+
+The usual answer is to separate the two jobs: partition by something with
+many values and even traffic, such as a user or tenant ID, and order by a
+time-based ID within it. One user's recent items are then a short range scan
+on one partition. A query across all users still fans out.
+
+<a id="fig-id-placement"></a>
+**Figure 1.8.4: where new writes land depends on what leads the partition key**
+
+```mermaid
+flowchart TD
+    W["New rows with time-ordered IDs"] --> R["Range partition by ID"]
+    W --> H["Hash partition by ID"]
+    W --> C["Partition by user, sort by ID"]
+    R --> R1["All inserts hit the newest range"]
+    H --> H1["Writes spread, recent-row queries fan out"]
+    C --> C1["Writes spread across users, one user's history stays together"]
+```
+
+#### What the order does not promise
+
+Time-ordered IDs from different machines follow their clocks, so they give
+an approximate order, not a causal one. Nor do they follow commit order: a
+transaction holding an earlier ID can commit after one holding a later ID.
+A consumer that polls for "IDs greater than the last one I saw" can then
+skip a row for good. Read the database's change log instead, or accept
+overlap by rereading a window and discarding duplicates, knowing that a
+transaction slower than the window is still missed.
+
+These IDs also reveal when a record was created, and sequential ones invite
+guessing its neighbors. Neither kind of ID replaces an authorization check.
+
 ### Secondary indexes across partitions
 
 Partitioning primary data by a key is straightforward; supporting queries
@@ -225,6 +304,8 @@ design discussion.
 | Hash partitioning | Even load distribution regardless of key access pattern | No efficient range scans |
 | Naive `hash mod N` | Simplest to implement | Reshuffles nearly the entire dataset when N changes |
 | Consistent hashing (+ virtual nodes) | Bounded (~1/N) data movement on resharding, smooth load distribution | More complex to implement and reason about than naive modulo |
+| Random IDs (UUIDv4) | No coordination, writes spread by key | Poor B-tree locality, no order |
+| Time-ordered IDs | B-tree locality, rough creation order | Hot last range if it leads a range partition key; reveals creation time |
 | Local secondary indexes | Cheap writes | Expensive, fan-out reads with tail-latency exposure |
 | Global secondary indexes | Cheap, targeted reads | More complex writes, often async and eventually consistent |
 
@@ -255,6 +336,8 @@ architectural posture adopted preemptively.
   system, given that hashing alone can't fix single-key hot spots?
 - What's the difference between local and global secondary indexes across
   partitions, and what does each cost on reads vs. writes?
+- How would you generate unique IDs across shards, and what changes if they
+  must sort by creation time?
 
 ## Staff-level Follow-ups
 
@@ -271,6 +354,10 @@ architectural posture adopted preemptively.
 - "Describe your resharding runbook: how do you move a set of keys from
   one partition to another live, without any window of unavailability or
   incorrect ownership."
+- "Inserts slowed down as the table outgrew memory, and the primary key is a
+  random UUID. Explain why, and how you would change it on a live system."
+- "You switched to time-ordered IDs and one shard is now overloaded. What
+  happened?"
 
 ## Common Mistakes
 
@@ -284,6 +371,9 @@ architectural posture adopted preemptively.
   explicit read/write tradeoff decision.
 - Proposing partitioning before establishing that a single, well-scaled
   node genuinely can't handle the workload.
+- Range-partitioning on a timestamp or time-ordered ID and expecting new
+  writes to spread.
+- Treating ID order as the order in which events happened or committed.
 
 ## Red Flags
 
@@ -293,6 +383,8 @@ architectural posture adopted preemptively.
   resharding.
 - Cannot describe at least one concrete mitigation for a single hot key
   beyond "the hashing distributes load evenly."
+- Proposes a single central counter for every insert without discussing its
+  cost or failure.
 - Cannot articulate the tradeoff between local and global secondary
   indexes across partitions.
 
@@ -317,3 +409,5 @@ architectural posture adopted preemptively.
 - Local secondary indexes make writes cheap and reads expensive
   (scatter-gather with tail-latency exposure); global secondary indexes
   invert that tradeoff, usually at the cost of index staleness.
+- An ID's shape affects write placement: time order helps B-tree locality
+  and creates a hot spot when it leads a range partition key.

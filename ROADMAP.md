@@ -24,7 +24,7 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 - ✅ `07-replication.md` — Single-leader, multi-leader, leaderless
   replication; conflict resolution
 - ✅ `08-partitioning-sharding.md` — Hash partitioning, range partitioning,
-  consistent hashing, resharding without downtime
+  consistent hashing, resharding without downtime, ID generation
 - ✅ `09-logical-clocks-vector-clocks.md` — Why wall clocks fail across
   machines, Lamport clocks, vector clocks, hybrid logical clocks
 - ✅ `10-failure-detection-availability.md` — Heartbeats, phi-accrual
@@ -248,9 +248,6 @@ In priority order:
   backpressure and load shedding.
 - ⬜ **Stream processing** — new chapter in `02-messaging/`: windows, event
   time, watermarks, state and checkpoints.
-- ⬜ **ID generation** — extend
-  `01-distributed-systems/08-partitioning-sharding.md`: UUIDs, time-ordered
-  IDs, and their effect on indexes and hot partitions.
 - ⬜ **Job scheduler** — new case study: leases, fencing, retries and
   delayed work at scale.
 
