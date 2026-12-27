@@ -756,10 +756,10 @@ is a textbook lock-contention signature) before it becomes an incident.
 - Race conditions arise because seemingly atomic source-level statements
   are not atomic at the instruction level, and the scheduler can interleave
   threads at any instruction boundary.
-- Mutexes, semaphores, and condition variables are all built on top of a
-  hardware-guaranteed atomic instruction (commonly compare-and-swap); they
-  differ in the concurrency policy they enforce, not in their fundamental
-  mechanism.
+- Mutexes, semaphores, and condition variables rely on atomic instructions
+  (compare-and-swap is a common one) and, when a thread has to sleep or be
+  woken, on the operating system. They differ in the concurrency policy and
+  ownership rules they enforce.
 - Deadlock, livelock, and starvation are distinct failure modes with
   distinct causes and distinct fixes (lock ordering, jittered backoff, and
   fair scheduling / priority inheritance, respectively) — and all three
@@ -767,4 +767,4 @@ is a textbook lock-contention signature) before it becomes an incident.
 - The core reason distributed systems need an entirely new toolkit
   (consensus, quorums, vector clocks, idempotency) is that the network
   removes the one thing that made single-process synchronization tractable:
-  a shared, hardware-guaranteed atomic instruction.
+  shared memory with hardware-guaranteed atomic operations.

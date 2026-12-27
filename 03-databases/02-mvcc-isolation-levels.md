@@ -242,7 +242,7 @@ application needs a retry loop around transactions using it.)
 | Read Committed | Dirty reads only | Lowest overhead; widely used default |
 | Repeatable Read | + non-repeatable reads (+ phantoms, on some engines) | Snapshot held for the whole transaction; longer transactions hold snapshots longer, delaying vacuum/cleanup |
 | Serializable (via SSI) | All anomalies, including write skew | Occasional transaction aborts requiring application-level retry logic; some dependency-tracking overhead |
-| MVCC in general | Readers never block writers, writers never block readers | Old row versions accumulate as dead tuples requiring garbage collection (VACUUM); long-running transactions can bloat storage by pinning old versions |
+| MVCC in general | Ordinary reads and writes do not block each other (explicit locks still can) | Old row versions accumulate as dead tuples requiring garbage collection (VACUUM); long-running transactions can bloat storage by pinning old versions |
 
 ## When you would NOT reach for Serializable isolation
 
