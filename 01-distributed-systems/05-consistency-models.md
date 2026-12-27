@@ -97,8 +97,9 @@ sequenceDiagram
 This is the strongest, most intuitive model — it behaves like a single
 variable that a single-threaded program reads and writes. One machine does
 not give it for free once several threads are involved: without
-synchronization, caches and compiler or CPU reordering can show a thread
-stale or out-of-order values. Providing it
+synchronization, compiler and CPU reordering (including writes still
+sitting in a core's store buffer) can show a thread stale or out-of-order
+values. Providing it
 across multiple nodes is expensive: it generally requires every write (and
 often every read, unless read from a designated up-to-date replica) to
 coordinate with enough other nodes to rule out a stale answer, which costs
