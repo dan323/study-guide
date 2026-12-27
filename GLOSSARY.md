@@ -136,6 +136,12 @@ the "why".
 - **Hot spot** — a partition or key receiving disproportionate load
   relative to others, either from uneven key distribution or from a single
   extremely popular key. See [Partitioning and Sharding](01-distributed-systems/08-partitioning-sharding.md).
+- **UUIDv7** — a 128-bit identifier beginning with a millisecond timestamp,
+  generated without coordination and sorting roughly by creation time. See
+  [Partitioning and Sharding](01-distributed-systems/08-partitioning-sharding.md).
+- **Snowflake ID** — a 64-bit identifier composed of a timestamp, a worker
+  ID and a per-worker sequence number. See
+  [Partitioning and Sharding](01-distributed-systems/08-partitioning-sharding.md).
 - **Happened-before relation** — a causal ordering between events defined
   without reference to physical time, via program order and message
   send/receive pairs. See [Logical Clocks and Vector Clocks](01-distributed-systems/09-logical-clocks-vector-clocks.md).
