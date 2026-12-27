@@ -59,7 +59,8 @@ flowchart LR
 
 Say "I" for what you did and "we" for what the team did, accurately. Use
 numbers you can defend. Keep the first telling near two or three minutes
-and let the interviewer dig.
+and let the interviewer dig. [The Behavioral Round](08-behavioral-round.md)
+covers how to choose and tell these stories.
 
 ### Archetypes
 

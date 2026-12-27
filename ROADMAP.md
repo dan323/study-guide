@@ -220,6 +220,7 @@ Status legend: ✅ done · 🚧 in progress · ⬜ planned
 - ✅ `05-migrations-legacy-systems.md` — Migrations and Legacy Systems
 - ✅ `06-incident-response-postmortems.md` — Incident Response and Postmortems
 - ✅ `07-organizational-design-technical-vision.md` — Organizational Design and Technical Vision
+- ✅ `08-behavioral-round.md` — The Behavioral Round
 
 **Section 11 — Staff Interview is complete.**
 
@@ -242,8 +243,6 @@ In priority order:
 - ⬜ **Disaster recovery and multi-region design** — new chapter in
   `05-system-design/`: RPO and RTO, active-passive vs active-active,
   failover and failback, the cost of each step.
-- ⬜ **Behavioral round** — new chapter in `11-staff-interview/`: choosing
-  stories, showing scope and influence, answering about failures.
 - ⬜ **Overload** — extend
   `05-system-design/07-circuit-breakers-bulkheads-retries.md` with
   backpressure and load shedding.
