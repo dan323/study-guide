@@ -85,7 +85,7 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 1.2.1: where a single request's latency budget actually goes](../01-distributed-systems/02-networking-latency-bandwidth.md#fig-latency-budget-chain) — *Networking, Latency, and Bandwidth*
 - [Figure 1.2.2: hedged vs. tied requests](../01-distributed-systems/02-networking-latency-bandwidth.md#fig-hedged-vs-tied-requests) — *Networking, Latency, and Bandwidth*
 - [Figure 1.2.3: first-byte latency breakdown for a fresh WAN connection](../01-distributed-systems/02-networking-latency-bandwidth.md#fig-wan-request-sequence) — *Networking, Latency, and Bandwidth*
-- [Figure 1.3.1: the failure model hierarchy, from crash-stop to Byzantine](../01-distributed-systems/03-failure-models.md#fig-failure-model-hierarchy) — *Failure Models*
+- [Figure 1.3.1: failure models, from crash-stop to Byzantine](../01-distributed-systems/03-failure-models.md#fig-failure-model-hierarchy) — *Failure Models*
 - [Figure 1.3.2: node A cannot distinguish a slow B from a dead B after a timeout](../01-distributed-systems/03-failure-models.md#fig-slow-vs-dead-node) — *Failure Models*
 - [Figure 1.3.3: five indistinguishable ways a client request can fail to complete](../01-distributed-systems/03-failure-models.md#fig-partial-failure-paths) — *Failure Models*
 - [Figure 1.3.4: a 2-node partition and a 1-node partition unable to reach each other](../01-distributed-systems/03-failure-models.md#fig-network-partition-two-groups) — *Failure Models*
@@ -190,7 +190,7 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 6.1.1: a long-lived IAM user access key vs. a role's short-lived, auto-expiring STS credentials](../06-cloud/01-iam.md#fig-iam-user-vs-role-credentials) — *Identity and Access Management (IAM)*
 - [Figure 6.1.2: IAM's policy evaluation order — explicit deny always wins, and cross-account access needs an allow on both sides](../06-cloud/01-iam.md#fig-iam-policy-evaluation-order) — *Identity and Access Management (IAM)*
 - [Figure 6.1.3: cross-account access via AssumeRole — Account A's principal never receives a standing credential from Account B](../06-cloud/01-iam.md#fig-iam-cross-account-assume-role) — *Identity and Access Management (IAM)*
-- [Figure 6.2.1: EBS — network-attached, replicated, and durable independent of instance lifecycle — vs. instance store, ephemeral local disk](../06-cloud/02-ec2-s3-rds-aurora.md#fig-ebs-vs-instance-store) — *EC2, S3, RDS, and Aurora: Compute and Storage Primitives*
+- [Figure 6.2.1: EBS — network-attached and replicated, able to outlive its instance — vs. instance store, ephemeral local disk](../06-cloud/02-ec2-s3-rds-aurora.md#fig-ebs-vs-instance-store) — *EC2, S3, RDS, and Aurora: Compute and Storage Primitives*
 - [Figure 6.2.2: Multi-AZ's synchronous, non-readable standby (for failover) vs. a read replica's asynchronous, readable copy (for read scaling)](../06-cloud/02-ec2-s3-rds-aurora.md#fig-rds-multi-az-vs-read-replica) — *EC2, S3, RDS, and Aurora: Compute and Storage Primitives*
 - [Figure 6.2.3: Aurora's storage layer — 6 copies across 3 AZs, a 4-of-6 write quorum and 3-of-6 read quorum guaranteed to overlap](../06-cloud/02-ec2-s3-rds-aurora.md#fig-aurora-storage-quorum) — *EC2, S3, RDS, and Aurora: Compute and Storage Primitives*
 - [Figure 6.3.1: three invocation models — synchronous, asynchronous (Lambda-managed queue), and poll-based (Lambda-managed poller)](../06-cloud/03-lambda.md#fig-lambda-invocation-models) — *Lambda*

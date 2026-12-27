@@ -53,18 +53,22 @@ and silence is consistent with every failure mode there is.**
 
 ## Deep explanation
 
-### The failure model hierarchy
+### The failure models
 
 Distributed systems literature classifies failures by how "badly behaved"
-a faulty component is allowed to be. Each model is strictly more general
-(and harder to tolerate) than the one before it.
+a faulty component is allowed to be. They are presented here from the most
+restrictive assumption to the most permissive. Treat the order as a
+teaching progression, not as strict containment between every neighbor:
+crash-recovery adds the problem of lost state, and timing failures only
+mean something once you assume time bounds. Byzantine failure is the one
+that covers all the others.
 
 <a id="fig-failure-model-hierarchy"></a>
-**Figure 1.3.1: the failure model hierarchy, from crash-stop to Byzantine**
+**Figure 1.3.1: failure models, from crash-stop to Byzantine**
 
 ```mermaid
 flowchart TD
-    A["Crash-stop<br/>(fail-stop)"] --> B["Crash-recovery"]
+    A["Crash-stop"] --> B["Crash-recovery"]
     B --> C["Omission<br/>(send/receive omission)"]
     C --> D["Timing<br/>(performance failures)"]
     D --> E["Byzantine<br/>(arbitrary/malicious)"]
@@ -74,7 +78,8 @@ flowchart TD
 
 **Crash-stop**: a node fails by halting, and once halted, never performs
 another action, ever. It doesn't restart, doesn't send corrupted messages,
-doesn't do anything — it just silently stops. This is the simplest model
+doesn't do anything — it just silently stops. (The related term
+*fail-stop* usually adds that others can reliably detect the halt.) This is the simplest model
 and the one most textbook consensus proofs start with, but it's also
 unrealistic: real machines reboot, real processes get restarted by an
 orchestrator like Kubernetes, and "permanently gone" is rarely actually
@@ -459,8 +464,8 @@ settings; use crash-fault-tolerant consensus (Raft/Paxos) everywhere else.
 - You cannot distinguish a slow node from a dead one using message timeouts
   alone — this is a structural property of asynchronous networks, not a
   gap in current tooling.
-- Failure models form a hierarchy from crash-stop (simplest, least
-  realistic) through crash-recovery and omission to Byzantine (most
+- Failure models range from crash-stop (simplest, least
+  realistic) through crash-recovery, omission and timing to Byzantine (most
   general, most expensive to tolerate); most production systems should
   assume crash-recovery, not Byzantine, unless operating in a genuinely
   adversarial or zero-trust environment.

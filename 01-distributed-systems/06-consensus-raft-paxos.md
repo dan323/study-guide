@@ -211,7 +211,11 @@ protocol run per proposed value: a **prepare/promise** phase where a
 proposer asks acceptors to promise not to accept any proposal numbered
 lower than its own, and an **accept/accepted** phase where the proposer,
 having heard back from a majority, asks those acceptors to actually accept
-a specific value. Reaching consensus on a *single* value this way is
+a specific value. The proposer is not free to pick that value. Each promise
+reports the highest-numbered proposal the acceptor has already accepted, if
+any, and the proposer must use the value of the highest-numbered one among
+those reports. Only if none is reported may it propose its own. This rule
+is what stops a later proposer from overwriting a value already chosen. Reaching consensus on a *single* value this way is
 "single-decree Paxos"; running many instances of this to agree on a
 sequence of values (a log, like Raft's) is "Multi-Paxos" — and this is
 precisely where Paxos's reputation for being hard to implement correctly
@@ -242,8 +246,9 @@ two majority subsets of a set of N nodes intersect in at least one node.**
 This generalizes beyond "exactly a majority" — a system can require any
 read quorum R and write quorum W such that R + W > N, and get the same
 overlap guarantee (any read quorum is guaranteed to intersect any write
-quorum in at least one node, so a read reaches at least one replica that
-acknowledged the latest successful write). Overlap is all it gives you.
+quorum in at least one node). With a fixed set of replicas, a read therefore
+reaches at least one replica that acknowledged the latest successful write,
+that is, the latest to collect W acknowledgements. Overlap is all it gives you.
 The system still needs versions to tell which reply is newest, the
 guarantee is lost with sloppy quorums, and concurrent or partially failed
 writes mean it is not linearizability on its own. This is the mechanism leaderless

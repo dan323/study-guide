@@ -21,9 +21,12 @@ This chapter assumes chapter 1's vocabulary throughout — if a term like
 
 ## Intuition
 
-Chapter 1 established that a mutex is built on a hardware-guaranteed
-atomic instruction (compare-and-swap) and that the CPU scheduler can
-interleave threads at any instruction boundary. What it didn't cover is a
+Chapter 1 established that synchronization primitives rely on atomic
+operations, with operating-system support for those that block and wake
+threads, and that the CPU scheduler can
+interleave threads at any instruction boundary. Java's `synchronized` is
+specified by what it guarantees, mutual exclusion and memory visibility,
+not by how a JVM implements it. What chapter 1 didn't cover is a
 second, independent hazard that's specific to how modern CPUs and
 compilers actually execute code: **visibility**. Two threads running on
 different CPU cores don't necessarily see each other's writes to shared

@@ -482,7 +482,9 @@ cursor's post ID, or `+inf` on the first page. The lower bound `(1`
 means "above 1", which keeps the marker `S` (score 0 or 1) out of the
 page. The upper bound is inclusive, so discard IDs at or above the cursor,
 and over-fetch so filtering still leaves 20. If it does not, fetch the next
-batch. Past 400 entries, or past the 50 IDs cached per large author, fall
+batch with a larger offset (`LIMIT 40 40`, then `LIMIT 80 40`); repeating the
+same query would return the same entries, for instance when many posts share
+the cursor's millisecond. Past 400 entries, or past the 50 IDs cached per large author, fall
 back to querying author shards, which is slower and acceptable because it
 is rare.
 

@@ -177,6 +177,9 @@ which ensures all the denormalized writes eventually apply, even across
 partitions and tables, though without isolation and at an extra
 coordination cost) in exchange for
 every read being a fast, single-partition query with no joins required.
+Keep such batches to the copies of one logical write. A batch spanning
+partitions is not a throughput optimization, so don't group unrelated writes
+in one.
 
 Choosing a good **partition key** here is exactly as consequential as
 section 01 chapter 8 and this section's chapter 5 already established:

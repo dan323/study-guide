@@ -59,7 +59,10 @@ not just the table that transaction happens to be touching. A standby with
 used a physical replication slot, that slot keeps holding its `xmin` after
 the standby disconnects (check `pg_replication_slots`). A stalled
 logical replication slot is a different problem: it mainly retains WAL,
-which can fill the disk, and holds back only system-catalog cleanup.
+which can fill the disk, and, through its `catalog_xmin`, holds back
+system-catalog cleanup. It does not normally set `xmin`, the column that
+holds back dead rows in ordinary tables. Monitor `xmin`, `catalog_xmin` and
+the retained WAL (from `restart_lsn`).
 `VACUUM FULL` additionally rewrites the table entirely to
 reclaim bloat that ordinary vacuum leaves behind as reusable-but-not-
 shrunk free space — at the cost of an exclusive table lock for the
