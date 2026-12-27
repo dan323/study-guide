@@ -91,7 +91,7 @@ Every code example and diagram in the handbook, indexed and linked back to where
 - [Figure 1.3.4: a 2-node partition and a 1-node partition unable to reach each other](../01-distributed-systems/03-failure-models.md#fig-network-partition-two-groups) — *Failure Models*
 - [Figure 1.4.1: during a partition, a system must choose CP or AP](../01-distributed-systems/04-cap-pacelc.md#fig-cap-partition-choice) — *CAP Theorem and PACELC*
 - [Figure 1.4.2: PACELC's normal-operation tradeoff between latency and consistency](../01-distributed-systems/04-cap-pacelc.md#fig-pacelc-latency-consistency) — *CAP Theorem and PACELC*
-- [Figure 1.5.1: the consistency spectrum from linearizability to eventual consistency](../01-distributed-systems/05-consistency-models.md#fig-consistency-spectrum) — *Consistency Models*
+- [Figure 1.5.1: which consistency guarantees imply which](../01-distributed-systems/05-consistency-models.md#fig-consistency-spectrum) — *Consistency Models*
 - [Figure 1.5.2: under linearizability, every reader sees the write immediately after its ack](../01-distributed-systems/05-consistency-models.md#fig-linearizability-read-after-ack) — *Consistency Models*
 - [Figure 1.5.3: causally related posts are ordered for all; unrelated post C is not](../01-distributed-systems/05-consistency-models.md#fig-causal-consistency-comment-thread) — *Consistency Models*
 - [Figure 1.6.1: Raft's three node states and the transitions between them](../01-distributed-systems/06-consensus-raft-paxos.md#fig-raft-node-states) — *Consensus, Raft, and Paxos*

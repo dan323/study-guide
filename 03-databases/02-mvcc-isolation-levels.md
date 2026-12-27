@@ -130,6 +130,12 @@ every anomaly including write skew. This is the only level that fully
 delivers on the "as if it ran alone" intuition most engineers implicitly
 assume weaker levels also provide, which they do not.
 
+Reading from one snapshot for a whole transaction, and refusing to let two
+transactions overwrite the same row, is called **snapshot isolation**. It is
+what PostgreSQL's Repeatable Read provides, and it is weaker than
+serializability: in write skew the two transactions write different rows,
+so nothing stops either of them.
+
 One important caveat on the name: Oracle's `SERIALIZABLE` is actually
 snapshot isolation, and it still allows write skew. There you have to
 protect the invariant explicitly, for example by locking the rows it
@@ -179,6 +185,11 @@ that blocks writers, and vice versa) — and it's the specific mechanism
 that makes strong isolation levels (Repeatable Read, Serializable)
 practically usable at real throughput, rather than purely theoretical
 guarantees paid for with unacceptable blocking.
+
+"Never block" refers to ordinary reads and writes of rows. Explicit locks
+still block: `SELECT ... FOR UPDATE` takes row locks that make writers wait,
+and in PostgreSQL many `ALTER TABLE` forms take a table lock that blocks
+even plain reads.
 
 The cost MVCC introduces in exchange: old row versions that are no longer
 visible to any active transaction's snapshot become **dead tuples** —

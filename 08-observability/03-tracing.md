@@ -21,7 +21,9 @@ where it sat for two days. If one depot fails to scan, you see a gap.
 
 A **span** is one timed operation: a name, start and end time, status,
 attributes, and the ID of its parent. A **trace** is all spans sharing a
-trace ID, forming a tree.
+trace ID. Parent-child relationships form a tree; **span links** add causal
+relationships a tree cannot express, such as one batch span caused by many
+requests (a link can also point into another trace).
 
 <a id="fig-trace-waterfall"></a>
 **Figure 8.3.1: a trace — nested spans showing that one downstream call dominates the request**

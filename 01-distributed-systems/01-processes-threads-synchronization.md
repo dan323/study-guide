@@ -253,11 +253,13 @@ Under the hood, a mutex is not "a boolean that you check." A naive
 `while (locked) {}` spin-check-and-set is itself a race condition (the check
 and the set are two separate operations, and two threads can both see
 `locked == false` before either sets it). Real mutex implementations use a
-hardware-provided **atomic compare-and-swap (CAS)** instruction — a single,
-indivisible instruction that reads a memory location, compares it to an
-expected value, and conditionally writes a new value, guaranteed by the CPU
-to be uninterruptible by any other core. Everything above CAS — mutexes,
-semaphores, condition variables — is built out of it.
+hardware-provided atomic instruction, typically **compare-and-swap (CAS)**,
+which reads a memory location, compares it to an expected value, and
+conditionally writes a new value. Atomic means that no other core can
+observe or interleave with a half-done operation. CAS and other atomic
+instructions are common building blocks of mutexes, semaphores and condition
+variables, but not the whole of them: putting a thread to sleep and waking
+it again needs the operating system (on Linux, usually through futexes).
 
 Here CAS is not just described but used directly — this is roughly what a
 mutex's uncontended fast path is actually doing:
@@ -329,11 +331,12 @@ def query_downstream():
         return call_external_database()
 ```
 
-A mutex is a semaphore with *N=1* — this is why some languages (POSIX
-threads, for instance) implement mutexes as a special case of semaphores,
-though production mutex implementations are usually optimized separately
-because the *N=1* case allows for cheaper fast paths (a single compare-and-
-swap on the uncontended path, with no need to track a count).
+A mutex resembles a semaphore with *N=1* in that both admit one holder at a
+time, but they are not interchangeable. A mutex has an owner: the thread
+that locked it is the one that must unlock it. A semaphore has none, so any
+thread may release it, which makes it usable for signalling between threads.
+Ownership is also what lets some mutexes offer priority inheritance. POSIX
+treats the two as distinct primitives (`pthread_mutex_t` and `sem_t`).
 
 ### Condition variables
 

@@ -33,7 +33,7 @@ sequenceDiagram
     participant C as Client
     participant A as Authorization server
     participant R as Resource server
-    C->>U: redirect with hash(verifier), state, nonce, scope=openid and API scopes
+    C->>U: redirect with S256(verifier) challenge, state, nonce, scope=openid and API scopes
     U->>A: log in and consent
     A->>U: redirect back with code
     U->>C: code and state
@@ -41,6 +41,11 @@ sequenceDiagram
     A-->>C: access token, refresh token, ID token
     C->>R: access token
 ```
+
+The challenge is `BASE64URL(SHA256(code_verifier))`, sent with
+`code_challenge_method=S256`. The authorization server recomputes it from
+the verifier at the token exchange. Do not use the `plain` method, which
+sends the verifier itself as the challenge.
 
 The client checks `state` against what it sent, and the server matches
 redirect URIs exactly. For service-to-service calls there is no user, so

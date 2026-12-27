@@ -39,22 +39,30 @@ to observe *before* eventually.
 
 ## Deep explanation
 
-### The spectrum, ordered from strongest to weakest
+### The models, and which implies which
 
 <a id="fig-consistency-spectrum"></a>
-**Figure 1.5.1: the consistency spectrum from linearizability to eventual consistency**
+**Figure 1.5.1: which consistency guarantees imply which**
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["Linearizability<br/>(single-object)"] --> B["Sequential consistency"]
     B --> C["Causal consistency"]
-    C --> D["Read-your-writes /<br/>session consistency"]
-    D --> E["Eventual consistency"]
+    C --> D["Read-your-writes"]
+    C --> M["Monotonic reads"]
+    C --> W["Monotonic writes"]
+    E["Eventual consistency<br/>(replicas converge)"]
 ```
 
-Each step down this list relaxes a guarantee the previous level provided,
-in exchange for lower latency and/or higher availability — this is exactly
-the ELC half of PACELC from the previous chapter, made concrete.
+An arrow means "also guarantees". This is not a single line from strong to
+weak. Read-your-writes, monotonic reads and monotonic writes are separate
+*session guarantees*, none of which implies another. Causal consistency
+gives all three, provided a client stays with one replica or carries its
+causal history with it. Eventual consistency stands apart: it promises that
+replicas converge, which none of the session guarantees promises by itself,
+and it promises nothing about what a client sees in the meantime. Giving up
+guarantees buys lower latency and/or higher availability — the ELC half of
+PACELC from the previous chapter, made concrete.
 
 ### Linearizability
 
@@ -86,9 +94,11 @@ sequenceDiagram
     Sys-->>R2: 5
 ```
 
-This is the strongest, most intuitive model — it matches what a single-
-threaded, single-machine program already gives you for free (there's only
-one copy of memory, so of course reads see the latest write). Providing it
+This is the strongest, most intuitive model — it behaves like a single
+variable that a single-threaded program reads and writes. One machine does
+not give it for free once several threads are involved: without
+synchronization, caches and compiler or CPU reordering can show a thread
+stale or out-of-order values. Providing it
 across multiple nodes is expensive: it generally requires every write (and
 often every read, unless read from a designated up-to-date replica) to
 coordinate with enough other nodes to rule out a stale answer, which costs

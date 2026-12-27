@@ -77,6 +77,11 @@ flowchart TD
     Choice -->|"Accept writes/reads on<br/>both sides independently"| AP["AP: Available,<br/>not consistent during partition"]
 ```
 
+The diagram shows the usual illustration, not a classification of every
+system. The choice can differ between reads and writes, and many real
+configurations provide neither linearizability nor CAP's strict
+availability.
+
 ### The most common misreading: "pick two of three"
 
 The "pick two of three" mnemonic — CA, CP, or AP — is the version most
