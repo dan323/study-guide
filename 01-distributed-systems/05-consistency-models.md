@@ -322,10 +322,10 @@ failure mode (double-spending, an invariant violation, a user-visible
 
 ## Key Takeaways
 
-- Consistency is a spectrum, not a binary: linearizability, sequential
-  consistency, causal consistency, read-your-writes/session consistency,
-  and eventual consistency each make a different, precise promise about
-  what a read is allowed to return.
+- Consistency is not a binary: linearizability, sequential consistency,
+  causal consistency, the session guarantees such as read-your-writes, and
+  eventual consistency each make a different, precise promise. Not all of
+  them are comparable as stronger or weaker.
 - Linearizability is the strongest and most intuitive model but the most
   expensive, because it requires coordination on effectively every
   operation — this is the direct cost side of PACELC's ELC tradeoff.

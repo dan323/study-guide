@@ -6,7 +6,7 @@ A request is slow. The gateway's metrics confirm it, and it passes
 through fourteen services, each of whose dashboards looks normal. Metrics
 aggregate away the individual request, and logs give unordered fragments
 from machines whose clocks disagree. **Distributed tracing** records one
-request's journey as a causal tree, so the question "where did the time
+request's journey as a tree of timed operations, so the question "where did the time
 go?" has a direct answer.
 
 ## Intuition
@@ -168,7 +168,8 @@ consistently, a correlation ID in logs delivers much of the value first.
 
 ## Key Takeaways
 
-- A trace is a causal tree of timed spans.
+- A trace is timed spans in a parent-child tree, with links for causal
+  relationships the tree cannot express.
 - Propagation across every boundary is the real work.
 - Sampling determines both cost and usefulness.
 - Traces locate the problem; logs and profiles explain it.
