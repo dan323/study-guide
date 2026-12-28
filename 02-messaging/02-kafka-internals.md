@@ -125,9 +125,11 @@ sequenceDiagram
 A **consumer group** is a set of consumers that collectively and
 exclusively divide up the partitions of one or more topics — each
 partition is assigned to exactly one consumer within the group at a time,
-so the group as a whole processes the full topic in parallel, with no two
-consumers in the same group ever processing the same partition
-simultaneously. A *different* consumer group reading the same topic gets
+so the group as a whole processes the full topic in parallel. This is a
+rule about assignment, not a guarantee about processing: a consumer evicted
+as dead may still be working on a batch after its partitions have moved, and
+a consumer that hands records to a thread pool can finish them out of order
+unless it preserves per-key order itself. A *different* consumer group reading the same topic gets
 its own completely independent set of offsets and its own independent
 partition assignment — this is precisely the mechanism that lets, for
 example, a real-time fraud-detection consumer group and a
@@ -190,8 +192,9 @@ between polls), the broker assumes it's dead, evicts it from the group, and
 triggers a rebalance — even though the consumer might still be alive and
 simply slow. This is precisely chapter 3 of section 01's "can't tell slow
 from dead" problem, instantiated concretely: a consumer stuck in a slow
-downstream call can trigger unnecessary rebalances, which pause the whole
-group and can cascade into a vicious cycle (rebalance causes a processing
+downstream call can trigger unnecessary rebalances, which stall processing
+(the whole group under eager rebalancing, the moved partitions under
+incremental protocols) and can cascade into a vicious cycle (rebalance causes a processing
 backlog, backlog causes slower polling, slower polling causes another
 rebalance).
 

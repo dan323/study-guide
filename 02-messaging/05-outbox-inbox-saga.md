@@ -132,9 +132,12 @@ The outbox pattern trades the dual-write problem (which has no clean
 solution) for a well-understood one: at-least-once delivery from the
 outbox relay to the broker, layered on top of a genuinely atomic local
 database write. This is a strictly better position to be in, because
-at-least-once-plus-idempotency is a solved problem (chapter 3), while
-dual-write atomicity across two unrelated systems is not solvable at all
-without this kind of restructuring.
+at-least-once-plus-idempotency has well-understood techniques (chapter 3),
+while dual-write atomicity across two unrelated systems is not solvable at
+all without this kind of restructuring. Those techniques still take care: the
+consumer must commit its effect and its deduplication record together, or
+make the effect safe to repeat, which is harder when the effect is a call to
+an external system.
 
 ### The inbox pattern
 
@@ -179,6 +182,8 @@ consumer's own state changes, rather than a separate, potentially
 inconsistent tracking mechanism. Make the event ID a unique key: two
 concurrent deliveries can both pass the check, but the second insert then
 fails and its whole transaction, state change included, rolls back.
+If several consumers share a database, make the key (consumer, event ID), so
+that one consumer's record does not make another skip the event.
 
 ### The saga pattern
 
@@ -188,12 +193,11 @@ larger problem: a single business operation (e.g., "place an order") that
 must coordinate state changes across *multiple independently-owned
 services* (inventory, payment, shipping), each with its own database, where
 no distributed transaction spanning all of them is available (and
-deliberately so — a distributed transaction/two-phase commit across
-service boundaries would require locking resources across all
-participating services for the duration of the transaction, which doesn't
-compose with services needing to remain independently available and
-scalable, directly conflicting with the availability priorities discussed
-in section 01's CAP/PACELC chapter).
+usually deliberately so — two-phase commit can give atomic commit across
+participants that support it, but each one holds its locks until it learns
+the outcome, so a slow participant or a failed coordinator stalls the others.
+That couples services that are meant to stay independently available, the
+priority discussed in section 01's CAP/PACELC chapter).
 
 A saga is a sequence of local transactions, each in one service, where
 each step publishes an event (via the outbox pattern, naturally)

@@ -130,6 +130,11 @@ purpose of a DLQ is threefold, and all three matter:
    replay them once the underlying issue (a bug, a schema mismatch, a
    downstream outage) is resolved.
 
+Replay is not automatically safe. The failed attempt may have completed some
+of its side effects, so replay relies on idempotency (chapter 3), and newer
+messages for the same key may already have been applied, so an old message
+can overwrite newer state unless the consumer checks for that.
+
 A DLQ that nobody monitors is nearly as bad as no DLQ at all — messages
 silently pile up, representing real unprocessed work (or real data
 integrity gaps) with nobody aware anything is wrong. Production systems
