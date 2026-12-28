@@ -67,7 +67,9 @@ is a rounding error, not a correctness problem.
 The sender retries until it receives explicit confirmation, meaning a
 message can be delivered — and processed — more than once, if the
 confirmation itself is lost or delayed even though the message was
-actually received and handled.
+actually received and handled. Real systems usually cap the retries: what
+is left over must be kept somewhere, such as a dead letter queue (chapter 4
+of this section), because discarding it gives up the at-least-once guarantee.
 
 <a id="fig-at-least-once-duplicate-delivery"></a>
 **Figure 2.3.2: at-least-once delivery — a lost ack triggers a retry and duplicate processing**
@@ -301,7 +303,7 @@ applied twice.
 ## Key Takeaways
 
 - At-most-once never retries and can silently lose messages; at-least-once
-  always retries until confirmed and can therefore deliver duplicates —
+  retries until confirmed and can therefore deliver duplicates —
   no delivery-layer mechanism can provide true exactly-once across an
   unreliable network, a direct consequence of partial failure (section 01,
   chapter 3).
