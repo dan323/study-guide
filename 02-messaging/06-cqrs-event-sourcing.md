@@ -94,8 +94,10 @@ directly, or to a read model known to have caught up) specifically where
 this staleness would be visibly broken, rather than solving it everywhere
 at the cost of losing CQRS's benefits entirely.
 CQRS does not require asynchrony: a read model updated in the same
-transaction as the write is not stale, but every write then pays for that
-update and the two models must share a transactional store.
+transaction as the write has no projection lag, though reading it from a
+lagging replica can still return old data. Every write then pays for that
+update, which is simplest when both models share a transactional store;
+separate stores need a distributed commit such as two-phase commit.
 
 ### Event sourcing: the log as the source of truth
 
@@ -196,8 +198,8 @@ promise that data is kept forever: retention limits and legal erasure
 requests still apply, and have to be designed for, for example by keeping
 personal data outside the events or encrypting it with a per-subject key that
 can be destroyed. Once history has been removed or made unreadable, a replay
-can no longer rebuild everything it once could. Production event-sourced systems handle
-this via explicit event versioning (each event carries a version number,
+can no longer rebuild everything it once could. Production event-sourced
+systems handle schema evolution via explicit event versioning (each event carries a version number,
 and the fold/projection logic contains version-aware upgrade logic for
 older event shapes) or **upcasting** (a transformation step that converts
 an old-version event into the current version's shape before folding,
@@ -213,7 +215,7 @@ several event schema versions have accumulated.
 | Decision | Gains | Costs |
 |---|---|---|
 | CQRS | Write model optimized for correctness/invariants; read models optimized independently per query need | Read models are eventually consistent with the write model when updated asynchronously; more moving pieces (multiple models, synchronization plumbing) to build and operate |
-| Event sourcing | Full audit history, temporal queries, retroactive read-model construction, no schema-migration data loss (stored events are not migrated in place) | Slower state reconstruction without snapshotting; permanent schema-evolution burden since old events can never be rewritten |
+| Event sourcing | Full audit history, temporal queries and retroactive read-model construction (as far as events are retained), no schema-migration data loss (stored events are not migrated in place) | Slower state reconstruction without snapshotting; permanent schema-evolution burden since old events can never be rewritten |
 | Snapshotting | Bounds replay time for long event histories | Adds a derived cache that must be kept correctly regenerable from the log; extra storage and complexity |
 | Event versioning / upcasting | Keeps fold/projection logic simple despite evolving event shapes | Ongoing maintenance burden as schema versions accumulate over the system's lifetime |
 
@@ -305,7 +307,8 @@ the pattern genuinely fits.
 - Event sourcing stores the sequence of things that happened as the
   source of truth, deriving current state by folding over that sequence,
   which provides a full audit history, temporal queries, and the ability
-  to build new read models retroactively from historical data.
+  to build new read models retroactively from historical data, as far as the
+  events are still retained and readable.
 - Snapshotting bounds replay time for entities with long event histories
   by persisting a periodically-computed, always-regenerable cache of the
   fold result.

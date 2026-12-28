@@ -182,8 +182,11 @@ consumer's own state changes, rather than a separate, potentially
 inconsistent tracking mechanism. Make the event ID a unique key: two
 concurrent deliveries can both pass the check, but the second insert then
 fails and its whole transaction, state change included, rolls back.
-If several consumers share a database, make the key (consumer, event ID), so
-that one consumer's record does not make another skip the event.
+If several handlers share a database, make the key (handler name, event ID),
+so that one handler's record does not make another skip the event. The name
+identifies the logical handler, such as its consumer group, not one running
+instance: all replicas must share it, or a redelivery to a different replica
+runs the effect again.
 
 ### The saga pattern
 
